@@ -14,7 +14,7 @@
     { q: 'What payment methods do you accept?', a: 'We accept Cash, UPI (GPay, PhonePe, Paytm), and bank transfer. Payment is collected after the move is successfully completed.' },
     { q: 'Can I cancel or reschedule?', a: 'Yes, you can cancel or reschedule up to 24 hours before the move at no charge. Just contact us and we\'ll sort it out.' },
     { q: 'How long does a move take?', a: 'A typical 1BHK move takes 4–6 hours and a 2BHK takes 6–9 hours, including packing, loading, transit, and unloading.' },
-    { q: 'Are you available on weekends?', a: 'Yes! We\'re available 7 days a week from 7 AM to 8 PM, including weekends and public holidays.' },
+    { q: 'Are you available on weekends?', a: 'Yes! We\'re available 7 days a week from 8 AM to 9 PM, including weekends and public holidays.' },
   ];
 
   const STEPS = [
@@ -275,7 +275,7 @@
       await botSay("Here are some common questions. Tap one or type your question below.", 600);
       showFaqList();
     } else if (action === 'call') {
-      await botSay(["You can call us at:", "📞  9945095453\n\nAvailable 7 days a week, 7 AM – 8 PM."], 600);
+      await botSay(["You can call us at:", "📞  9945095453\n\nAvailable 7 days a week, 8 AM – 9 PM."], 600);
       showBackChips();
     }
   }
@@ -449,7 +449,7 @@
       await botSay("I'll collect your details for an accurate quote.",600); return showFormStep();
     }
     if (t.match(/\b(call|phone|number|contact)\b/)) {
-      await botSay(["📞  9945095453","Available 7 AM – 8 PM, 7 days a week."],600); return showBackChips();
+      await botSay(["📞  9945095453","Available 8 AM – 9 PM, 7 days a week."],600); return showBackChips();
     }
     const faq = FAQS.find(f => f.q.toLowerCase().split(/\W+/).some(w => w.length>3 && t.includes(w)));
     if (faq) { await botSay(faq.a,700); return showBackChips(); }
