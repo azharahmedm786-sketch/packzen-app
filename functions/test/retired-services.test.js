@@ -24,7 +24,7 @@ let pass = 0; const ok = (m) => { pass++; console.log("  PASS  " + m); };
   const db = { collection: (c) => ({ doc: (id) => ({ c, id }) }),
     getAll: async (...refs) => refs.map((ref) => ({ id: ref.id, exists: !!(docs[ref.c] || {})[ref.id], data: () => docs[ref.c][ref.id] })) };
   docs.services["painting-site-visit"] = { categoryId: "painting", basePrice: 0 };
-  docs.services["wm-repair-visit"] = { categoryId: "appliance-repair", basePrice: 249 };
+  docs.services["wm-repair-visit"] = { categoryId: "appliance-repair", basePrice: 290 };
   const cat = await loadCatalog(db, ["electrician", "plumber-visit", "carpenter", "tv-wall-mount", "painting-site-visit", "wm-repair-visit"].map((id) => ({ type: "services", id })));
   assert.deepStrictEqual(Object.keys(cat.services), ["wm-repair-visit"]);
   ok("server: handyman, TV mounting and painting items can't be booked even if still active in Firestore; appliance repair still can");

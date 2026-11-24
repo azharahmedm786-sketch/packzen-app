@@ -61,10 +61,10 @@ const services = [
   { id: "intercity-relocation",  categoryId: "moving", name: "Intercity Relocation",                    basePrice: 0,    pricingUnit: "quote",         displayOrder: 2, description: "Long-distance household moves — quoted per route" },
   { id: "office-relocation",     categoryId: "moving", name: "Office Relocation",                       basePrice: 0,    pricingUnit: "quote",         displayOrder: 3, description: "Commercial and office shifting — quoted per inventory" },
   // Home services — owner-approved prices (2026-10-11), set just below NoBroker's Bangalore rates.
-  { id: "ac-repair-inspection", categoryId: "ac-services", name: "AC Repair (inspection)", basePrice: 249,  pricingUnit: "fixed",    displayOrder: 10, description: "Technician visit and diagnosis; repair and parts quoted on site" },
-  { id: "ac-service-standard",  categoryId: "ac-services", name: "AC Service",             basePrice: 429,  pricingUnit: "per_item", displayOrder: 11, description: "Filter, coil and drain cleaning, per AC" },
-  { id: "ac-service-deep",      categoryId: "ac-services", name: "AC Deep Service",        basePrice: 599,  pricingUnit: "per_item", displayOrder: 12, description: "Foam/jet deep cleaning of indoor unit, per AC" },
-  { id: "ac-gas-refill",        categoryId: "ac-services", name: "AC Gas Refill",          basePrice: 2399, pricingUnit: "per_item", displayOrder: 13, description: "Gas charging with leak check, per AC" },
+  { id: "ac-repair-inspection", categoryId: "ac-services", name: "AC Repair (inspection)", basePrice: 290,  pricingUnit: "fixed",    displayOrder: 10, description: "Technician visit and diagnosis; repair and parts quoted on site" },
+  { id: "ac-service-standard",  categoryId: "ac-services", name: "AC Service",             basePrice: 490,  pricingUnit: "per_item", displayOrder: 11, description: "Filter, coil and drain cleaning, per AC" },
+  { id: "ac-service-deep",      categoryId: "ac-services", name: "AC Deep Service",        basePrice: 690,  pricingUnit: "per_item", displayOrder: 12, description: "Foam/jet deep cleaning of indoor unit, per AC" },
+  { id: "ac-gas-refill",        categoryId: "ac-services", name: "AC Gas Refill",          basePrice: 2760, pricingUnit: "per_item", displayOrder: 13, description: "Gas charging with leak check, per AC" },
   { id: "deep-cleaning-1bhk", isActive: false,   categoryId: "cleaning",    name: "Deep Cleaning — 1 BHK",  basePrice: 3299, pricingUnit: "fixed",    displayOrder: 20, description: "Full-home deep cleaning, furnished 1 BHK" },
   { id: "deep-cleaning-2bhk", isActive: false,   categoryId: "cleaning",    name: "Deep Cleaning — 2 BHK",  basePrice: 4299, pricingUnit: "fixed",    displayOrder: 21, description: "Full-home deep cleaning, furnished 2 BHK" },
   { id: "deep-cleaning-3bhk", isActive: false,   categoryId: "cleaning",    name: "Deep Cleaning — 3 BHK",  basePrice: 5499, pricingUnit: "fixed",    displayOrder: 22, description: "Full-home deep cleaning, furnished 3 BHK" },
@@ -72,11 +72,11 @@ const services = [
   { id: "bathroom-cleaning", isActive: false,    categoryId: "cleaning",    name: "Bathroom Cleaning",      basePrice: 449,  pricingUnit: "per_item", displayOrder: 24, description: "Machine deep cleaning, per bathroom" },
   { id: "plumber-visit", isActive: false,        categoryId: "handyman",    name: "Plumber Visit",          basePrice: 149,  pricingUnit: "fixed",    displayOrder: 30, description: "Visit charge, adjusted in the final bill; work priced on site" },
   // Washing machine & refrigerator (Oct 2026 — prices approved by the owner)
-  { id: "wm-repair-visit",      categoryId: "appliance-repair", name: "Washing Machine Repair (visit)",   basePrice: 249,  pricingUnit: "fixed",    displayOrder: 40, description: "Technician visit and diagnosis; repair and parts quoted on site before work" },
-  { id: "wm-install",           categoryId: "appliance-repair", name: "Washing Machine Installation",     basePrice: 449,  pricingUnit: "per_item", displayOrder: 41, description: "Install and test, per machine (inlet/outlet fittings extra if needed)" },
-  { id: "wm-uninstall",         categoryId: "appliance-repair", name: "Washing Machine Uninstallation",   basePrice: 299,  pricingUnit: "per_item", displayOrder: 42, description: "Safe disconnect and drain, per machine — ideal before a move" },
-  { id: "fridge-repair-visit",  categoryId: "appliance-repair", name: "Refrigerator Repair (visit)",      basePrice: 249,  pricingUnit: "fixed",    displayOrder: 43, description: "Technician visit and diagnosis; repair and parts quoted on site before work" },
-  { id: "fridge-gas-refill",    categoryId: "appliance-repair", name: "Refrigerator Gas Refill",          basePrice: 1999, pricingUnit: "per_item", displayOrder: 44, description: "Gas charging with leak check, per refrigerator" },
+  { id: "wm-repair-visit",      categoryId: "appliance-repair", name: "Washing Machine Repair (visit)",   basePrice: 290,  pricingUnit: "fixed",    displayOrder: 40, description: "Technician visit and diagnosis; repair and parts quoted on site before work" },
+  { id: "wm-install",           categoryId: "appliance-repair", name: "Washing Machine Installation",     basePrice: 520,  pricingUnit: "per_item", displayOrder: 41, description: "Install and test, per machine (inlet/outlet fittings extra if needed)" },
+  { id: "wm-uninstall",         categoryId: "appliance-repair", name: "Washing Machine Uninstallation",   basePrice: 340,  pricingUnit: "per_item", displayOrder: 42, description: "Safe disconnect and drain, per machine — ideal before a move" },
+  { id: "fridge-repair-visit",  categoryId: "appliance-repair", name: "Refrigerator Repair (visit)",      basePrice: 290,  pricingUnit: "fixed",    displayOrder: 43, description: "Technician visit and diagnosis; repair and parts quoted on site before work" },
+  { id: "fridge-gas-refill",    categoryId: "appliance-repair", name: "Refrigerator Gas Refill",          basePrice: 2300, pricingUnit: "per_item", displayOrder: 44, description: "Gas charging with leak check, per refrigerator" },
   // Painting: free site visit, then a fixed written quote
   { id: "painting-site-visit", isActive: false,  categoryId: "painting",         name: "Painting — Free Site Visit & Quote", basePrice: 0,  pricingUnit: "quote",    displayOrder: 50, description: "We inspect walls, measure and give a fixed written quote — no charge for the visit" },
 ].map((s) => ({ isActive: true, ...s }));
@@ -116,8 +116,8 @@ const packages = [...movingPackages, ...packingPackages];
 // ── Add-ons ─────────────────────────────────────────────────────
 // Standalone prices approved 2026-10-11. (Inside a move, the moving engine still prices AC/TV add-ons itself.)
 const addons = [
-  { id: "ac-installation",   categoryId: "ac-services", name: "AC Installation",    basePrice: 1649, pricingUnit: "per_item", displayOrder: 1, description: "Per AC unit" },
-  { id: "ac-uninstallation", categoryId: "ac-services", name: "AC Uninstallation",  basePrice: 799,  pricingUnit: "per_item", displayOrder: 2, description: "Per AC unit" },
+  { id: "ac-installation",   categoryId: "ac-services", name: "AC Installation",    basePrice: 1900, pricingUnit: "per_item", displayOrder: 1, description: "Per AC unit" },
+  { id: "ac-uninstallation", categoryId: "ac-services", name: "AC Uninstallation",  basePrice: 920,  pricingUnit: "per_item", displayOrder: 2, description: "Per AC unit" },
   { id: "tv-wall-mount", isActive: false,     categoryId: "appliances",  name: "TV Wall Mount",      basePrice: 499,  pricingUnit: "per_item", displayOrder: 3, description: "Wall-mount install / removal per TV" },
   { id: "carpenter", isActive: false,         categoryId: "handyman",    name: "Carpenter Visit",    basePrice: 149,  pricingUnit: "fixed",    displayOrder: 4, description: "Dismantling and reassembly of furniture" },
   { id: "electrician", isActive: false,       categoryId: "handyman",    name: "Electrician Visit",  basePrice: 149,  pricingUnit: "fixed",    displayOrder: 5, description: "Visit charge, adjusted in the final bill; fans, lights and fittings priced on site" },

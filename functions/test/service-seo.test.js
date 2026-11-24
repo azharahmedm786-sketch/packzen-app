@@ -3,7 +3,7 @@
 const assert = require("assert"); const fs = require("fs"); const path = require("path");
 const pub = (f) => fs.readFileSync(path.join(__dirname, "..", "..", "public", f), "utf8");
 let pass = 0; const ok = (m) => { pass++; console.log("  PASS  " + m); };
-const PAGES = { "ac-gas-refill-bangalore.html": ["₹2,399"], "ac-installation-uninstallation-bangalore.html": ["₹1,649", "₹799"] };
+const PAGES = { "ac-gas-refill-bangalore.html": ["₹2,760"], "ac-installation-uninstallation-bangalore.html": ["₹1,900", "₹920"] };
 const published = pub("ac-service-repair-bangalore.html");
 for (const [f, prices] of Object.entries(PAGES)) {
   const h = pub(f);

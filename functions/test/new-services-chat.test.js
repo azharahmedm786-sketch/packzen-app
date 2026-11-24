@@ -6,15 +6,15 @@ const A = require("../assistant.js"), I = require("../assistant-i18n.js"), L = r
 let pass = 0; const ok = (m) => { pass++; console.log("  PASS  " + m); };
 
 const seed = fs.readFileSync(path.join(__dirname, "..", "..", "tools", "seedCatalog.js"), "utf8");
-for (const [id, price] of [["wm-repair-visit", 249], ["wm-install", 449], ["wm-uninstall", 299], ["fridge-repair-visit", 249], ["fridge-gas-refill", 1999]])
+for (const [id, price] of [["wm-repair-visit", 290], ["wm-install", 520], ["wm-uninstall", 340], ["fridge-repair-visit", 290], ["fridge-gas-refill", 2300]])
   assert.ok(new RegExp('id: "' + id + '",\\s+categoryId: "appliance-repair",[^}]*basePrice: ' + price + ",").test(seed), id);
 assert.ok(/id: "painting-site-visit", isActive: false,/.test(seed) && /id: "painting",\s+isActive: false/.test(seed));
 const eng = fs.readFileSync(path.join(__dirname, "..", "assignment-engine.js"), "utf8");
 assert.ok(/"appliance-repair": "appliances"/.test(eng) && /painting: "painting"/.test(eng));
-ok("catalog: washing machine & fridge (₹249 visit, ₹449/₹299, ₹1,999 gas) route to appliances partners; painting seeded inactive");
+ok("catalog: washing machine & fridge (₹290 visit, ₹520/₹340, ₹2,300 gas) route to appliances partners; painting seeded inactive");
 
 const ask = (q) => A.answer(I.understand(q), {});
-assert.ok(ask("my washing machine is not draining").intents.includes("appliance_repair") && /₹249/.test(ask("fridge repair").reply));
+assert.ok(ask("my washing machine is not draining").intents.includes("appliance_repair") && /₹290/.test(ask("fridge repair").reply));
 assert.ok(/no longer offers painting/.test(ask("house painting quote").reply) && ask("फ्रिज ठीक करना है").intents.includes("appliance_repair"));
 assert.ok(!/painting|appliance repair/i.test(ask("pest control").reply.replace(/pest control/i, "")));
 const tpl = I.TEMPLATES;

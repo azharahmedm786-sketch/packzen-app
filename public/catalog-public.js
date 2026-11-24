@@ -80,7 +80,7 @@
     return cached;
   }
 
-  // What one unit is, for "₹429 / AC" instead of "/ item" (display only; the server prices the cart).
+  // What one unit is, for "₹490 / AC" instead of "/ item" (display only; the server prices the cart).
   const UNIT_LABELS = { "ac-installation": "AC", "ac-uninstallation": "AC", "ac-service-standard": "AC", "ac-service-deep": "AC",
     "ac-gas-refill": "AC", "bathroom-cleaning": "bathroom", "tv-wall-mount": "TV" };
   function unitLabel(item) {

@@ -14,7 +14,7 @@ const has = (r, ...ids) => ids.forEach((id) => assert.ok(r.intents.includes(id),
 const says = (r, ...frags) => frags.forEach((f) => assert.ok(r.reply.toLowerCase().includes(f.toLowerCase()), `reply missing "${f}": ${r.reply.slice(0, 120)}`));
 const not = (r, ...frags) => frags.forEach((f) => assert.ok(!r.reply.toLowerCase().includes(f.toLowerCase()), `reply must not contain "${f}"`));
 const A = (t, ctx) => answer(t, ctx || {});
-const catalog = [{ name: "AC Service", basePrice: 429, pricingUnit: "per_item" }, { name: "AC Repair (inspection)", basePrice: 249, pricingUnit: "fixed" }, { name: "Local House Shifting (within Bangalore)", basePrice: 1999, pricingUnit: "starting_from" }];
+const catalog = [{ name: "AC Service", basePrice: 490, pricingUnit: "per_item" }, { name: "AC Repair (inspection)", basePrice: 290, pricingUnit: "fixed" }, { name: "Local House Shifting (within Bangalore)", basePrice: 1999, pricingUnit: "starting_from" }];
 
 const S = [
   // pricing (moving)
@@ -61,8 +61,8 @@ const S = [
   ["parcel follow-up", () => { const r = A("how much?", { lastService: "parcel" }); has(r, "parcel"); says(r, "single-item move"); }],
   ["handyman retired", () => { const r = A("need an electrician for wiring"); has(r, "no_handyman"); says(r, "no longer offers"); }],
   // home services (catalog-grounded)
-  ["ac service price", () => { const r = A("ac service price", { catalog }); has(r, "catalog_price"); says(r, "₹429", "per unit"); }],
-  ["ac repair price", () => { const r = A("how much for ac repair", { catalog }); says(r, "₹249"); }],
+  ["ac service price", () => { const r = A("ac service price", { catalog }); has(r, "catalog_price"); says(r, "₹490", "per unit"); }],
+  ["ac repair price", () => { const r = A("how much for ac repair", { catalog }); says(r, "₹290"); }],
   ["home services", () => { const r = A("do you do ac repair and gas refill"); has(r, "home_services"); }],
   ["handyman asked", () => { const r = A("do you have electrician or plumber"); has(r, "no_handyman"); says(r, "no longer offers"); }],
   ["cleaning", () => { const r = A("deep cleaning available?"); has(r, "no_cleaning"); assert.ok(/doesn.t offer cleaning/.test(r.reply)); }],
@@ -70,7 +70,7 @@ const S = [
   ["painting retired", () => { const r = A("do you do painting"); has(r, "painting"); says(r, "no longer offers painting"); }],
   ["tv mounting retired", () => { const r = A("can you mount my tv on the wall"); has(r, "painting"); says(r, "TV wall mounting"); }],
   ["pest control", () => { const r = A("do you do pest control"); has(r, "unsupported"); says(r, "coming later"); not(r, "₹"); }],
-  ["fridge repair", () => { const r = A("my fridge is not cooling"); has(r, "appliance_repair"); says(r, "₹249"); }],
+  ["fridge repair", () => { const r = A("my fridge is not cooling"); has(r, "appliance_repair"); says(r, "₹290"); }],
   ["pest control", () => { const r = A("pest control for termites"); has(r, "unsupported"); }],
   ["car transport", () => { const r = A("car transport to pune"); assert.ok(r.intents.includes("unsupported")); }],
   // multi-question
