@@ -14,7 +14,7 @@ const has = (r, ...ids) => ids.forEach((id) => assert.ok(r.intents.includes(id),
 const says = (r, ...frags) => frags.forEach((f) => assert.ok(r.reply.toLowerCase().includes(f.toLowerCase()), `reply missing "${f}": ${r.reply.slice(0, 120)}`));
 const not = (r, ...frags) => frags.forEach((f) => assert.ok(!r.reply.toLowerCase().includes(f.toLowerCase()), `reply must not contain "${f}"`));
 const A = (t, ctx) => answer(t, ctx || {});
-const catalog = [{ name: "AC Service", basePrice: 490, pricingUnit: "per_item" }, { name: "AC Repair (inspection)", basePrice: 290, pricingUnit: "fixed" }, { name: "Local House Shifting (within Bangalore)", basePrice: 1999, pricingUnit: "starting_from" }];
+const catalog = [{ name: "AC Service", basePrice: 500, pricingUnit: "per_item" }, { name: "AC Repair (inspection)", basePrice: 290, pricingUnit: "fixed" }, { name: "Local House Shifting (within Bangalore)", basePrice: 1999, pricingUnit: "starting_from" }];
 
 const S = [
   // pricing (moving)
@@ -61,7 +61,7 @@ const S = [
   ["parcel follow-up", () => { const r = A("how much?", { lastService: "parcel" }); has(r, "parcel"); says(r, "single-item move"); }],
   ["handyman retired", () => { const r = A("need an electrician for wiring"); has(r, "no_handyman"); says(r, "no longer offers"); }],
   // home services (catalog-grounded)
-  ["ac service price", () => { const r = A("ac service price", { catalog }); has(r, "catalog_price"); says(r, "₹490", "per unit"); }],
+  ["ac service price", () => { const r = A("ac service price", { catalog }); has(r, "catalog_price"); says(r, "₹500", "per unit"); }],
   ["ac repair price", () => { const r = A("how much for ac repair", { catalog }); says(r, "₹290"); }],
   ["home services", () => { const r = A("do you do ac repair and gas refill"); has(r, "home_services"); }],
   ["handyman asked", () => { const r = A("do you have electrician or plumber"); has(r, "no_handyman"); says(r, "no longer offers"); }],

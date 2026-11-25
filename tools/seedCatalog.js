@@ -62,7 +62,7 @@ const services = [
   { id: "office-relocation",     categoryId: "moving", name: "Office Relocation",                       basePrice: 0,    pricingUnit: "quote",         displayOrder: 3, description: "Commercial and office shifting — quoted per inventory" },
   // Home services — owner-approved prices (2026-10-11), set just below NoBroker's Bangalore rates.
   { id: "ac-repair-inspection", categoryId: "ac-services", name: "AC Repair (inspection)", basePrice: 290,  pricingUnit: "fixed",    displayOrder: 10, description: "Technician visit and diagnosis; repair and parts quoted on site" },
-  { id: "ac-service-standard",  categoryId: "ac-services", name: "AC Service",             basePrice: 490,  pricingUnit: "per_item", displayOrder: 11, description: "Filter, coil and drain cleaning, per AC" },
+  { id: "ac-service-standard",  categoryId: "ac-services", name: "AC Service",             basePrice: 500,  pricingUnit: "per_item", displayOrder: 11, description: "Filter, coil and drain cleaning, per AC" },
   { id: "ac-service-deep",      categoryId: "ac-services", name: "AC Deep Service",        basePrice: 690,  pricingUnit: "per_item", displayOrder: 12, description: "Foam/jet deep cleaning of indoor unit, per AC" },
   { id: "ac-gas-refill",        categoryId: "ac-services", name: "AC Gas Refill",          basePrice: 2760, pricingUnit: "per_item", displayOrder: 13, description: "Gas charging with leak check, per AC" },
   { id: "deep-cleaning-1bhk", isActive: false,   categoryId: "cleaning",    name: "Deep Cleaning — 1 BHK",  basePrice: 3299, pricingUnit: "fixed",    displayOrder: 20, description: "Full-home deep cleaning, furnished 1 BHK" },
@@ -74,7 +74,7 @@ const services = [
   // Washing machine & refrigerator (Oct 2026 — prices approved by the owner)
   { id: "wm-repair-visit",      categoryId: "appliance-repair", name: "Washing Machine Repair (visit)",   basePrice: 290,  pricingUnit: "fixed",    displayOrder: 40, description: "Technician visit and diagnosis; repair and parts quoted on site before work" },
   { id: "wm-install",           categoryId: "appliance-repair", name: "Washing Machine Installation",     basePrice: 520,  pricingUnit: "per_item", displayOrder: 41, description: "Install and test, per machine (inlet/outlet fittings extra if needed)" },
-  { id: "wm-uninstall",         categoryId: "appliance-repair", name: "Washing Machine Uninstallation",   basePrice: 340,  pricingUnit: "per_item", displayOrder: 42, description: "Safe disconnect and drain, per machine — ideal before a move" },
+  { id: "wm-uninstall",         categoryId: "appliance-repair", name: "Washing Machine Uninstallation",   basePrice: 350,  pricingUnit: "per_item", displayOrder: 42, description: "Safe disconnect and drain, per machine — ideal before a move" },
   { id: "fridge-repair-visit",  categoryId: "appliance-repair", name: "Refrigerator Repair (visit)",      basePrice: 290,  pricingUnit: "fixed",    displayOrder: 43, description: "Technician visit and diagnosis; repair and parts quoted on site before work" },
   { id: "fridge-gas-refill",    categoryId: "appliance-repair", name: "Refrigerator Gas Refill",          basePrice: 2300, pricingUnit: "per_item", displayOrder: 44, description: "Gas charging with leak check, per refrigerator" },
   // Painting: free site visit, then a fixed written quote

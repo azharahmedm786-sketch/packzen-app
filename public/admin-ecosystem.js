@@ -640,7 +640,7 @@
             Split & Window AC installation, uninstallation, high-pressure jet servicing, gas top-up (R32 / R410A).
           </div>
           <div style="font-size:0.78rem;">
-            <strong>Standard Rates:</strong> Jet Servicing ₹699 (Partner ₹500) · Installation ₹1,499 (Partner ₹1,150)
+            <strong>Standard Rates:</strong> Jet Servicing ₹690 (Partner ₹500) · Installation ₹1,900 (Partner ₹1,150)
           </div>
         </div>
 
@@ -650,7 +650,7 @@
             Single & Double Door Refrigerators, Top & Front Load Washing Machine repairs, inlet/drain motor replacements.
           </div>
           <div style="font-size:0.78rem;">
-            <strong>Standard Rates:</strong> Inspection ₹299 (Partner ₹200) · Major Repair ₹1,200 (Partner ₹900)
+            <strong>Standard Rates:</strong> Inspection ₹290 (Partner ₹200) · Major Repair ₹1,200 (Partner ₹900)
           </div>
         </div>
       </div>
