@@ -195,6 +195,49 @@ async function enqueueOutboxTx(tx, db, eventData) {
 }
 
 /**
+ * Enqueue multiple outbox events atomically within one Firestore transaction.
+ * Executes ALL transaction reads before ANY transaction writes (Firestore rule).
+ */
+async function enqueueOutboxBatchTx(tx, db, events = []) {
+  const list = Array.isArray(events) ? events.filter(Boolean) : [];
+  if (!list.length) return [];
+
+  const collectionRef = db.collection("automation_outbox");
+  const seenKeys = new Set();
+  const unique = [];
+  for (const eventData of list) {
+    if (!seenKeys.has(eventData.idempotencyKey)) {
+      seenKeys.add(eventData.idempotencyKey);
+      unique.push({ docRef: collectionRef.doc(eventData.idempotencyKey), eventData });
+    }
+  }
+
+  // Read all existing keys up front before performing any tx.set calls
+  const snaps = await Promise.all(unique.map((entry) => tx.get(entry.docRef)));
+  const results = [];
+  for (let i = 0; i < unique.length; i++) {
+    const { docRef, eventData } = unique[i];
+    const snap = snaps[i];
+    if (snap && snap.exists) {
+      results.push({
+        enqueued: false,
+        duplicate: true,
+        eventId: docRef.id,
+        existingStatus: snap.data().status
+      });
+    } else {
+      tx.set(docRef, eventData);
+      results.push({
+        enqueued: true,
+        duplicate: false,
+        eventId: docRef.id
+      });
+    }
+  }
+  return results;
+}
+
+/**
  * Claim an event for processing using lease-locking.
  * Safe against concurrent workers and handles worker crash recovery.
  * Must be executed in a transaction.
@@ -264,6 +307,7 @@ async function recordOutboxResultTx(
     maxRetries = DEFAULT_MAX_RETRIES,
     isPendingAdapter = false,
     deliveryUnknown = false,
+    retryable = true,
     skipped = false,
     channelDeliveries = null
   }
@@ -363,7 +407,8 @@ async function recordOutboxResultTx(
 
   // Handle delivery unknown (e.g. timeout / network partition during provider call)
   const errorMessage = error && error.message ? error.message : String(error || "Unknown error");
-  if (deliveryUnknown) {
+  const effectiveMaxRetries = data.maxRetries || maxRetries;
+  if (deliveryUnknown && retryable !== false && currentAttempts < effectiveMaxRetries) {
     const backoffMs = baseBackoffMs * Math.pow(2, currentAttempts - 1);
     const nextRetryMs = nowMs + backoffMs;
 
@@ -401,15 +446,16 @@ async function recordOutboxResultTx(
     };
   }
 
-  // Handle failure
-  const isDeadLetter = currentAttempts >= (data.maxRetries || maxRetries);
+  // Handle failure (or exhausted deliveryUnknown / explicit non-retryable error)
+  const isDeadLetter = retryable === false || currentAttempts >= effectiveMaxRetries;
 
   if (isDeadLetter) {
     if (lastIndex >= 0) {
       history[lastIndex] = Object.assign({}, history[lastIndex], {
         status: "dead_letter",
         failedAtMs: nowMs,
-        error: errorMessage
+        error: errorMessage,
+        deliveryUnknown: !!deliveryUnknown
       });
     }
 
@@ -419,13 +465,14 @@ async function recordOutboxResultTx(
       leaseExpiresAtMs: null,
       claimedBy: null,
       lastError: errorMessage,
+      deliveryUnknown: !!deliveryUnknown,
       channelDeliveries: updatedChannelDeliveries,
       attemptHistory: history,
       updatedAtMs: nowMs
     };
 
     tx.update(docRef, update);
-    return { status: "dead_letter", attempts: currentAttempts, error: errorMessage };
+    return { status: "dead_letter", deliveryUnknown: !!deliveryUnknown, attempts: currentAttempts, error: errorMessage };
   }
 
   // Exponential backoff: baseBackoff * 2^(attempts - 1)
@@ -508,6 +555,7 @@ module.exports = {
   sanitizePayloadForLog,
   createOutboxEvent,
   enqueueOutboxTx,
+  enqueueOutboxBatchTx,
   claimOutboxEventTx,
   recordOutboxResultTx,
   createAuditLogRecord

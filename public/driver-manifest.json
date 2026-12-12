@@ -1,12 +1,12 @@
 {
-  "name": "PackZen Crew",
-  "short_name": "PZ Crew",
-  "description": "PackZen crew app: job offers, completion codes, earnings.",
+  "name": "PackZen Driver App",
+  "short_name": "PZ Driver",
+  "description": "PackZen driver & crew app: job offers, navigation, completion codes, earnings.",
   "start_url": "/driver.html",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#FFFFFF",
-  "theme_color": "#1F9D5C",
+  "background_color": "#f4f7ff",
+  "theme_color": "#0057ff",
   "icons": [
     {
       "src": "/assets/logo/newllogo1.png",

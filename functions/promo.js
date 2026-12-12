@@ -81,7 +81,22 @@ async function resolvePromo(code, baseTotal, deps) {
   // A friend's referral code is for your first PackZen booking.
   const prev = await deps.db.collection("bookings").where("customerUid", "==", deps.uid).limit(10).get();
   if (prev.docs.some((d) => (d.data() || {}).status !== "cancelled")) throw new PromoError("Referral codes are for your first PackZen booking only.");
-  return { code, kind: "referral", amount: Math.min(REFERRAL_AMOUNT, baseTotal) };
+  let refAmt = Number.isFinite(Number(deps && deps.referralAmount)) && Number(deps.referralAmount) >= 0
+    ? Math.round(Number(deps.referralAmount))
+    : null;
+  if (refAmt === null && deps && deps.db && typeof deps.db.collection === "function") {
+    try {
+      const cfgSnap = await deps.db.collection("system_config").doc("pricing").get();
+      if (cfgSnap && cfgSnap.exists) {
+        const d = (cfgSnap.data() || {}).discounts || {};
+        if (Number.isFinite(Number(d.referralAmount)) && Number(d.referralAmount) >= 0) {
+          refAmt = Math.round(Number(d.referralAmount));
+        }
+      }
+    } catch (_) {}
+  }
+  if (refAmt === null) refAmt = REFERRAL_AMOUNT;
+  return { code, kind: "referral", amount: Math.min(refAmt, baseTotal) };
 }
 
 /**

@@ -117,6 +117,39 @@ async function runTests() {
   assert.strictEqual(doc3.budget, "20k_50k", "Digital budget persisted");
   pass("3. Digital division classification and persistence verified");
 
+  // 3b. Outbox Documents: Verify automation_outbox collection populated correctly
+  const outboxSnap1 = await db.collection("automation_outbox").get();
+  // logistics lead (res1) → 1 event: lead.created
+  const outboxLogistics = outboxSnap1.docs.filter(d => {
+    const data = d.data();
+    return data.eventName === "lead.created" && data.division === "logistics";
+  });
+  assert.strictEqual(outboxLogistics.length, 1, "Logistics lead must produce exactly 1 automation_outbox lead.created event");
+  assert.strictEqual(outboxLogistics[0].data().status, "pending", "Logistics outbox event must have status 'pending'");
+  pass("3b. Logistics lead: 1 automation_outbox lead.created doc with status=pending verified");
+
+  // home_services lead (res2) → 2 events: lead.created + home_service.requested
+  const outboxHome = outboxSnap1.docs.filter(d => {
+    const data = d.data();
+    return data.division === "home_services";
+  });
+  const outboxHomeCreated = outboxHome.filter(d => d.data().eventName === "lead.created");
+  const outboxHomeService = outboxHome.filter(d => d.data().eventName === "home_service.requested");
+  assert.strictEqual(outboxHomeCreated.length, 1, "Home services lead must produce 1 automation_outbox lead.created event");
+  assert.strictEqual(outboxHomeService.length, 1, "Home services lead must produce 1 automation_outbox home_service.requested event");
+  assert.strictEqual(outboxHomeCreated[0].data().status, "pending", "Home services outbox lead.created must have status=pending");
+  assert.strictEqual(outboxHomeService[0].data().status, "pending", "Home services outbox home_service.requested must have status=pending");
+  pass("3c. Home services lead: 2 automation_outbox docs (lead.created + home_service.requested), both status=pending verified");
+
+  // digital lead (res3) → 1 event: lead.created
+  const outboxDigital = outboxSnap1.docs.filter(d => {
+    const data = d.data();
+    return data.eventName === "lead.created" && data.division === "digital";
+  });
+  assert.strictEqual(outboxDigital.length, 1, "Digital lead must produce exactly 1 automation_outbox lead.created event");
+  assert.strictEqual(outboxDigital[0].data().status, "pending", "Digital outbox event must have status 'pending'");
+  pass("3d. Digital lead: 1 automation_outbox lead.created doc with status=pending verified");
+
   // 4. Input Validation (Short Name, Bad Phone, Bad Email)
   await assert.rejects(async () => {
     await submitLead.run({ name: "A", phone: "9876543213", service: "move" }, contextIp1);
@@ -188,7 +221,7 @@ async function runTests() {
   assert.strictEqual(outboundRequests.length, 0, "Zero outbound external HTTP/S requests made");
   pass("8. Zero external SMS, WhatsApp, email, or payment activity confirmed");
 
-  console.log(`\nAll ${passCount} submitLead integration tests PASSED successfully!\n`);
+  console.log(`\nAll ${passCount} submitLead integration tests PASSED successfully! (8 functional + 3 outbox assertions)\n`);
 }
 
 runTests().catch((err) => {

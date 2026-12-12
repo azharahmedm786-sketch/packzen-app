@@ -15,7 +15,12 @@
 
   var C = window.PackZenCatalog;
   var esc = C.esc;
-  var FN_BASE = ((window.PackZenEnv && window.PackZenEnv.getFunctionsBaseUrl()) || "https://asia-south1-packzen-e7539.cloudfunctions.net") + "/"; // packzenblr.in production endpoint
+  function _resolveFnBase() {
+    var base = (window.PackZenEnv && typeof window.PackZenEnv.getFunctionsBaseUrl === "function" && window.PackZenEnv.getFunctionsBaseUrl()) ||
+      (window.ENV && window.ENV.FUNCTIONS_BASE_URL) || "";
+    return base ? (base.endsWith("/") ? base : base + "/") : "";
+  }
+  var FN_BASE = _resolveFnBase();
   var WHATSAPP = "919945095453";
   var MAX_ONLINE = 100000;
 
@@ -49,11 +54,19 @@
       var qty = cart[key], kind = kindOf(item);
       var line = kind === "quote" ? 0 : Number(item.basePrice) * qty;
       t.count += qty;
-      if (kind === "fixed") t.fixed += line;
-      else if (kind === "estimate") t.estimate += line;
+      if (kind === "fixed") {
+        t.fixed += line;
+        if (item.categoryId === "packing") t.packingSubtotal = (t.packingSubtotal || 0) + line;
+      } else if (kind === "estimate") t.estimate += line;
       else t.quotes += 1;
       t.lines.push({ key: key, item: item, qty: qty, kind: kind, total: line });
     });
+    var taxCfg = (window.PackZenPricingSync && window.PackZenPricingSync.getConfig && window.PackZenPricingSync.getConfig().tax) ||
+      (window.PackZenPricing && window.PackZenPricing.config && window.PackZenPricing.config.tax) || {};
+    var gstPct = (taxCfg.gstEnabled && Number(taxCfg.gstPercent) > 0) ? Math.min(28, Number(taxCfg.gstPercent)) : 0;
+    t.taxAmount = (gstPct > 0 && t.packingSubtotal > 0) ? Math.round(t.packingSubtotal * gstPct / 100) : 0;
+    t.taxPercent = gstPct;
+    t.fixed += t.taxAmount;
     t.onlineOk = t.lines.length > 0 && t.quotes === 0 && t.estimate === 0 && t.fixed >= 1 && t.fixed <= MAX_ONLINE;
     return t;
   }
@@ -130,6 +143,26 @@
     ensureRequestId();
     var user = firebase.auth().currentUser;
     var today = todayIST();
+    var isApplianceOrder = Object.keys(cart).some(function (key) {
+      var p = key.split("/");
+      var item = idx[p[0]] && idx[p[0]][p[1]];
+      var catId = item && item.categoryId ? String(item.categoryId) : "";
+      return /^(ac|appliance)/i.test(catId) || /^(ac-|fridge-|wm-)/.test(p[1] || "");
+    });
+    var applianceHtml = isApplianceOrder ? (
+      '<label>Appliance type <small>(optional)</small><select id="cfApplianceType">' +
+      '<option value="">Select appliance…</option>' +
+      '<option value="Split AC">Split AC</option>' +
+      '<option value="Window AC">Window AC</option>' +
+      '<option value="Single-Door Refrigerator">Single-Door Refrigerator</option>' +
+      '<option value="Double-Door / Side-by-Side Fridge">Double-Door / Side-by-Side Fridge</option>' +
+      '<option value="Front-Load Washing Machine">Front-Load Washing Machine</option>' +
+      '<option value="Top-Load Washing Machine">Top-Load Washing Machine</option>' +
+      '<option value="Semi-Automatic Washing Machine">Semi-Automatic Washing Machine</option>' +
+      '</select></label>' +
+      '<label>Brand / model <small>(optional)</small><input id="cfApplianceModel" maxlength="80" placeholder="e.g. LG 1.5T / Samsung 253L"></label>' +
+      '<label class="cat-wide">Issue / requirement <small>(optional)</small><input id="cfIssueSummary" maxlength="240" placeholder="e.g. Weak cooling, water leak, noisy drum, or copper pipe needed"></label>'
+    ) : "";
     els.body.innerHTML =
       '<h2 id="catDlgTitle">Your booking</h2>' +
       '<div id="catSummary"></div>' +
@@ -139,6 +172,7 @@
       '<label>Mobile number<input id="cfPhone" type="tel" inputmode="numeric" autocomplete="tel" maxlength="14" placeholder="10-digit number"></label>' +
       '<label class="cat-wide">Email <small>(optional, for confirmation)</small><input id="cfEmail" type="email" autocomplete="email" maxlength="120" value="' + esc(user && user.email || "") + '"></label>' +
       '<label class="cat-wide">Service address<textarea id="cfAddress" rows="2" maxlength="300" autocomplete="street-address" placeholder="Flat / house no., street, area, Bangalore"></textarea></label>' +
+      applianceHtml +
       '<label>Date<input id="cfDate" type="date" min="' + today + '" max="' + plusDays(today, 180) + '"></label>' +
       '<label>Time slot<select id="cfSlot"><option value="">Select…</option>' +
       '<option value="morning">Morning (8am – 12pm)</option><option value="afternoon">Afternoon (12pm – 4pm)</option><option value="evening">Evening (4pm – 8pm)</option></select></label>' +
@@ -179,8 +213,12 @@
     if (t.quotes) note = "Some items are priced after we understand your requirement — we'll call you with the final price. You pay nothing now.";
     else if (t.estimate) note = "“From” prices are starting prices; we'll confirm the final amount before the service.";
     var sum = t.fixed + t.estimate;
-    box.innerHTML = rows +
-      '<div class="cat-total"><span>' + (t.estimate || t.quotes ? "Estimated total" : "Total") + "</span><strong>" + (sum ? inr(sum) : "—") + "</strong></div>" +
+    var gstHtml = t.packingSubtotal > 0
+      ? '<div class="cat-total" style="font-size:.84rem;border-top:none;padding-top:2px;"><span>Taxable packing subtotal</span><span>' + inr(t.packingSubtotal) + "</span></div>" +
+        '<div class="cat-total" style="font-size:.84rem;border-top:none;padding-top:2px;"><span>Applicable GST (' + (t.taxPercent > 0 ? t.taxPercent + "%" : "Admin tax setting") + ")</span><span>" + (t.taxAmount > 0 ? inr(t.taxAmount) : "₹0 (GST-exclusive)") + "</span></div>"
+      : "";
+    box.innerHTML = rows + gstHtml +
+      '<div class="cat-total"><span>' + (t.estimate || t.quotes ? "Estimated total" : "Final payable amount") + "</span><strong>" + (sum ? inr(sum) : "—") + "</strong></div>" +
       (note ? '<p class="cat-note">' + esc(note) + "</p>" : "");
 
     var pay = $("catPay");
@@ -221,6 +259,9 @@
     return {
       customerName: $("cfName").value.trim(), phone: $("cfPhone").value.trim(), email: $("cfEmail").value.trim(),
       address: $("cfAddress").value.trim(), date: $("cfDate").value, timeSlot: $("cfSlot").value, notes: $("cfNotes").value.trim(),
+      applianceType: $("cfApplianceType") ? $("cfApplianceType").value : "",
+      applianceModel: $("cfApplianceModel") ? $("cfApplianceModel").value.trim() : "",
+      issueSummary: $("cfIssueSummary") ? $("cfIssueSummary").value.trim() : ""
     };
   }
 
@@ -310,15 +351,24 @@
   }
 
   function post(path, token, body) {
-    return fetch(FN_BASE + path, {
+    var base = FN_BASE || _resolveFnBase();
+    if (!base) return Promise.reject(new Error("Service is unavailable in this environment."));
+    return fetch(base + path, {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify(body),
     }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { j._status = r.status; return j; }); });
   }
 
   function payOnline(user, details) {
     setBusy(true, "Starting payment…");
-    var key = window.ENV && window.ENV.RAZORPAY_KEY;
-    if (!key) { setBusy(false); showError("Online payment is unavailable right now. Please choose Pay on service."); return; }
+    var rzpValidation = (window.PackZenEnv && typeof window.PackZenEnv.validateRazorpayCheckout === "function")
+      ? window.PackZenEnv.validateRazorpayCheckout()
+      : { ok: !!(window.ENV && window.ENV.RAZORPAY_KEY), key: (window.ENV && window.ENV.RAZORPAY_KEY) || null, error: "Online payment is unavailable right now. Please choose Pay on service." };
+    if (!rzpValidation.ok || !rzpValidation.key) {
+      setBusy(false);
+      showError(rzpValidation.error || "Online payment is unavailable right now. Please choose Pay on service.");
+      return;
+    }
+    var key = rzpValidation.key;
 
     Promise.all([user.getIdToken(), loadRazorpay()]).then(function (r) {
       var token = r[0];

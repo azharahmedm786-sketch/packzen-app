@@ -31,8 +31,19 @@ async function handleCreateServiceOrder(req, deps) {
     const body = req.body || {};
     if (!deps.validRequestId(body.requestId)) return { status: 400, body: { success: false, code: "invalid_input", error: "Missing request id." } };
 
-    const catalog = await deps.loadCatalog(body.items);
-    const cart = deps.priceCart(catalog, body.items);
+    // Deduplicate concurrent/double-click create-order requests per uid + requestId
+    const lockRef = deps.db.collection("paymentOrderLocks").doc(`${user.uid}_${body.requestId}`);
+    const lockSnap = await lockRef.get();
+    if (lockSnap.exists && (lockSnap.data() || {}).orderId) {
+      const existing = lockSnap.data();
+      return { status: 200, body: { success: true, orderId: existing.orderId, amount: existing.amountPaise, currency: mp.CURRENCY, serverCalculatedTotal: existing.amount, duplicate: true } };
+    }
+
+    const [catalog, taxCfg] = await Promise.all([
+      deps.loadCatalog(body.items),
+      typeof deps.loadTaxConfig === "function" ? deps.loadTaxConfig().catch(() => null) : Promise.resolve(null),
+    ]);
+    const cart = deps.priceCart(catalog, body.items, taxCfg);
     const det = deps.validateDetails(body.details);
     if (!cart.ok) return { status: 400, body: { success: false, code: "invalid_cart", error: cart.errors.join(" ") } };
     if (!det.ok) return { status: 400, body: { success: false, code: "invalid_details", error: det.errors.join(" ") } };
@@ -70,6 +81,14 @@ async function handleCreateServiceOrder(req, deps) {
       status: "created",
       createdAt: deps.serverTimestamp(),
       expiresAt: new Date(nowMs + ORDER_TTL_MS),
+    });
+    await lockRef.set({
+      orderId: order.id,
+      uid: user.uid,
+      requestId: body.requestId,
+      amount,
+      amountPaise: order.amount,
+      createdAt: deps.serverTimestamp(),
     });
     logger.info("service_order_created", { uid: user.uid, orderId: order.id, amount });
     return { status: 200, body: { success: true, orderId: order.id, amount: order.amount, currency: order.currency, serverCalculatedTotal: amount } };

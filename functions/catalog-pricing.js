@@ -27,7 +27,7 @@ function qtyLimit(item) {
  *            estimatedTotal:number, hasQuoteItems:boolean, hasEstimateItems:boolean,
  *            onlineEligible:boolean}}
  */
-function priceCart(catalog, rawItems) {
+function priceCart(catalog, rawItems, taxCfg) {
   const errors = [];
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
     return fail("Your selection is empty.");
@@ -95,13 +95,25 @@ function priceCart(catalog, rawItems) {
 
   if (errors.length) return { ok: false, errors, lines: [], payableNow: 0, estimatedTotal: 0, hasQuoteItems: false, hasEstimateItems: false, onlineEligible: false };
 
+  // Approved GST-exclusive tax calculation for packing catalog items using Admin tax config
+  const gstEnabled = !!(taxCfg && taxCfg.gstEnabled);
+  const gstPct = gstEnabled ? Math.min(28, Math.max(0, Number(taxCfg.gstPercent) || 0)) : 0;
+  const packingSubtotal = lines
+    .filter((l) => l.kind === "fixed" && l.categoryId === "packing")
+    .reduce((sum, l) => sum + (Number(l.lineTotal) || 0), 0);
+  const taxAmount = (gstEnabled && gstPct > 0 && packingSubtotal > 0) ? Math.round(packingSubtotal * gstPct / 100) : 0;
+  if (taxAmount > 0) {
+    payableNow += taxAmount;
+    estimatedTotal += taxAmount;
+  }
+
   // Online payment is only allowed when EVERY line has a definite price.
   const onlineEligible = !hasQuoteItems && !hasEstimateItems && payableNow >= 1 && payableNow <= MAX_ONLINE_AMOUNT;
 
-  return { ok: true, errors: [], lines, payableNow, estimatedTotal, hasQuoteItems, hasEstimateItems, onlineEligible };
+  return { ok: true, errors: [], lines, payableNow, estimatedTotal, taxableSubtotal: packingSubtotal, taxAmount, taxPercent: gstPct, hasQuoteItems, hasEstimateItems, onlineEligible };
 
   function fail(msg) {
-    return { ok: false, errors: [msg], lines: [], payableNow: 0, estimatedTotal: 0, hasQuoteItems: false, hasEstimateItems: false, onlineEligible: false };
+    return { ok: false, errors: [msg], lines: [], payableNow: 0, estimatedTotal: 0, taxableSubtotal: 0, taxAmount: 0, taxPercent: 0, hasQuoteItems: false, hasEstimateItems: false, onlineEligible: false };
   }
 }
 
@@ -159,11 +171,14 @@ function validateDetails(details, now) {
   if (!SLOTS[slot]) errors.push("Choose a time slot.");
 
   const notes = str(d.notes, 500);
+  const applianceType = str(d.applianceType, 60);
+  const applianceModel = str(d.applianceModel, 80);
+  const issueSummary = str(d.issueSummary, 240);
 
   return {
     ok: errors.length === 0,
     errors,
-    value: { customerName, phone, email, address, date, timeSlot: slot, timeSlotLabel: SLOTS[slot] || "", notes },
+    value: { customerName, phone, email, address, date, timeSlot: slot, timeSlotLabel: SLOTS[slot] || "", notes, applianceType, applianceModel, issueSummary },
   };
 }
 

@@ -717,7 +717,9 @@ function syncQuoteSummary() {
     set("qsumSaveAmt", rupee(discount));
 
     set("qsumGrandTotal", rupee(b.grandTotal));
-    set("qsumAdvance", rupee(q.paymentOptions?.advanceAmount));
+    const resolvedOpts = _resolvePaymentOptions(q.paymentOptions);
+    set("qsumAdvance", rupee(resolvedOpts?.advanceAmount));
+    _syncPaymentRateLabels(resolvedOpts?.advancePercent);
   } else {
     ["qsumBaseFare","qsumDistanceCharge","qsumFloorCharge","qsumLoadingCharge","qsumPackingCharge","qsumOtherCharge","qsumGrandTotal","qsumAdvance"]
       .forEach(id => set(id, "₹0"));
@@ -1437,7 +1439,7 @@ function updatePriceDisplay() {
   // Payment options come from v2 engine if available, otherwise compute locally
   let paymentOpts;
   if (window._lastQuoteResult?.paymentOptions) {
-    paymentOpts = window._lastQuoteResult.paymentOptions;
+    paymentOpts = _resolvePaymentOptions(window._lastQuoteResult.paymentOptions);
     // _lastQuoteResult.finalTotal already has promo baked in via v2
 const discounted = paymentOpts.grandTotal;
     priceEl.textContent = "₹" + discounted.toLocaleString("en-IN");
@@ -1453,7 +1455,7 @@ const discounted = paymentOpts.grandTotal;
   } else {
     // Fallback if v2 result not yet available
     const discounted = Math.max(lastCalculatedTotal - promoDiscount, 0);
-    const fullAmt = Math.max(discounted - 200, 0);
+    const fullAmt = Math.max(discounted - _activeFullDiscount(), 0);
     const advanceAmt = Math.round(discounted * _advanceRate());
     priceEl.textContent = "₹" + discounted.toLocaleString("en-IN");
     if (advanceEl) advanceEl.textContent = "₹" + advanceAmt.toLocaleString("en-IN");
@@ -1472,7 +1474,7 @@ function syncPayOnlineButton(total, advanceAmt, fullAmt) {
   const btn = document.getElementById("btnPayOnline");
   if (!btn) return;
   if (selectedPayment === "advance") btn.innerHTML = `💳 Pay Advance ₹${advanceAmt.toLocaleString("en-IN")}`;
-  else if (selectedPayment === "full") btn.innerHTML = `💳 Pay Full ₹${fullAmt.toLocaleString("en-IN")} (Save ₹${window.PackZenPricing?.config?.payment?.fullPaymentDiscount || 200})`;
+  else if (selectedPayment === "full") btn.innerHTML = `💳 Pay Full ₹${fullAmt.toLocaleString("en-IN")} (Save ₹${_activeFullDiscount()})`;
   else btn.innerHTML = `💳 Pay Online`;
   btn.style.display = (selectedPayment === "at_drop") ? "none" : "";
 }
@@ -1489,17 +1491,17 @@ function selectPayment(type) {
   const selected = document.getElementById(map[type]);
   if (selected) selected.classList.add("selected");
 
-  // Derive amounts — prefer v2 result
+  // Derive amounts — prefer v2 result synced with server config
   let discounted, advanceAmt, fullAmt;
   if (window._lastQuoteResult?.paymentOptions) {
-    const opts = window._lastQuoteResult.paymentOptions;
+    const opts = _resolvePaymentOptions(window._lastQuoteResult.paymentOptions);
    discounted = opts.grandTotal;
     advanceAmt = opts.advanceAmount;
     fullAmt    = opts.fullOnlineAmount;
   } else {
     discounted = Math.max(lastCalculatedTotal - promoDiscount, 0);
     advanceAmt = Math.round(discounted * _advanceRate());
-    fullAmt    = Math.max(discounted - 200, 0);
+    fullAmt    = Math.max(discounted - _activeFullDiscount(), 0);
   }
 
   const payBtn = document.getElementById("btnPayOnline");
@@ -1540,23 +1542,85 @@ PAYMENT AMOUNT HELPERS
 Returns the correct amount to charge based on selectedPayment.
 Always derived from v2 engine result.
 ============================================ */
-// Single source of truth for the advance rate used in fallback paths —
-// reads the engine's own config instead of a hardcoded literal, so this
-// can never silently drift out of sync with pricing-engine-v2.js again.
+// Single source of truth for the advance rate and full-pay discount — reads
+// server-synced system_config/pricing when loaded, falling back to pricing-engine-v2.js.
+function _activeAdvancePercent() {
+  const srv = Number(window._serverPaymentConfig?.advancePercent);
+  if (Number.isFinite(srv) && srv >= 1 && srv <= 100) return srv;
+  return window.PackZenPricing?.config?.payment?.advancePercent ?? 15;
+}
+function _activeFullDiscount() {
+  const srv = Number(window._serverPaymentConfig?.fullPaymentDiscount);
+  if (Number.isFinite(srv) && srv >= 0) return srv;
+  return window.PackZenPricing?.config?.payment?.fullPaymentDiscount ?? 200;
+}
 function _advanceRate() {
-  return (window.PackZenPricing?.config?.payment?.advancePercent ?? 10) / 100;
+  return _activeAdvancePercent() / 100;
+}
+function _resolvePaymentOptions(opts) {
+  if (!opts) return null;
+  const grandTotal = Number(opts.grandTotal) || 0;
+  const advPct = _activeAdvancePercent();
+  const fullDisc = _activeFullDiscount();
+  const advanceAmount = Math.round(grandTotal * (advPct / 100));
+  const fullOnlineAmount = Math.max(grandTotal - fullDisc, 0);
+  return Object.assign({}, opts, {
+    advancePercent: advPct,
+    advanceAmount,
+    fullOnlineAmount,
+    atDropAmount: grandTotal - advanceAmount
+  });
+}
+function _syncPaymentRateLabels(pctOverride) {
+  if (typeof document === "undefined") return;
+  const pct = Number(pctOverride) || _activeAdvancePercent();
+  const noteEl = document.getElementById("advanceNoteText") || document.querySelector(".advance-note");
+  if (noteEl) noteEl.textContent = `· ${pct}% now, rest on moving day`;
+  const poNote = document.getElementById("optAdvanceNote") || document.querySelector("#optAdvance .po-note");
+  if (poNote) poNote.textContent = `${pct}% now · rest on day`;
+  const sumLbl = document.getElementById("qsumAdvanceLabel");
+  if (sumLbl) sumLbl.textContent = `Advance (${pct}%)`;
+}
+function _initServerPaymentConfig() {
+  if (typeof window === "undefined") return;
+  _syncPaymentRateLabels(_activeAdvancePercent());
+  try {
+    const fnUrl = window.PackZenEnv && typeof window.PackZenEnv.getFunctionUrl === "function"
+      ? window.PackZenEnv.getFunctionUrl("getPublicPricingConfig")
+      : null;
+    if (!fnUrl || typeof fetch !== "function") return;
+    fetch(fnUrl, { method: "GET" })
+      .then((res) => (res && res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || !data.ok || !data.payment) return;
+        const adv = Number(data.payment.advancePercent);
+        const disc = Number(data.payment.fullPaymentDiscount);
+        if (!Number.isFinite(adv) || adv < 5 || adv > 50) return;
+        window._serverPaymentConfig = {
+          advancePercent: Math.round(adv),
+          fullPaymentDiscount: Number.isFinite(disc) && disc >= 0 ? Math.round(disc) : _activeFullDiscount()
+        };
+        _syncPaymentRateLabels(window._serverPaymentConfig.advancePercent);
+        if (typeof updatePriceDisplay === "function") updatePriceDisplay();
+      })
+      .catch(() => {});
+  } catch (e) {}
+}
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", _initServerPaymentConfig);
+  else _initServerPaymentConfig();
 }
 
 function _getPayAmount() {
   if (window._lastQuoteResult?.paymentOptions) {
-    const opts = window._lastQuoteResult.paymentOptions;
+    const opts = _resolvePaymentOptions(window._lastQuoteResult.paymentOptions);
     if (selectedPayment === "full")    return Math.max(opts.fullOnlineAmount, 500);
 if (selectedPayment === "advance") return Math.max(opts.advanceAmount, 199);
     return opts.grandTotal;
   }
   // Fallback
   const discounted = Math.max(lastCalculatedTotal - promoDiscount, 0);
-  if (selectedPayment === "full")    return Math.max(discounted - 200, 500);
+  if (selectedPayment === "full")    return Math.max(discounted - _activeFullDiscount(), 500);
   if (selectedPayment === "advance") return Math.max(Math.round(discounted * _advanceRate()), 199);
   return discounted;
 }
@@ -1725,6 +1789,7 @@ async function startPayment() {
 NOTIFY OWNER
 ============================================ */
 function notifyOwner(bookingRef, name, phone, pickup, drop, date, total, paymentType, source) {
+  if (!window.PackZenEnv || typeof window.PackZenEnv.getEnvironment !== "function" || window.PackZenEnv.getEnvironment() !== "production") return;
   const payLbl = paymentType === "pay_later" ? "Cash on delivery" : paymentType === "full" ? "Paid Full" : "Advance Paid";
   const emoji = source === "whatsapp" ? "💬" : source === "payment" ? "💳" : "📋";
   const msg = `${emoji} New Booking Alert — PackZen 🚚\n\nID: ${bookingRef}\nName: ${name}\nPhone: +91 ${phone}\nPickup: ${pickup}\nDrop: ${drop}\nDate: ${date || "To be confirmed"}\nAmount: ₹${Number(total).toLocaleString("en-IN")}\nPayment: ${payLbl}`;

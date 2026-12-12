@@ -29,7 +29,16 @@
  * Works on pages without the Firebase SDK (calls the callable endpoint directly). */
 (function () {
   "use strict";
-  var FN = (window.PackZenEnv && window.PackZenEnv.getFunctionUrl("submitLead")) || "https://asia-south1-packzen-e7539.cloudfunctions.net/submitLead"; // packzenblr.in production endpoint
+  function _resolveSubmitLeadUrl() {
+    if (window.PackZenEnv && typeof window.PackZenEnv.getFunctionUrl === "function") {
+      return window.PackZenEnv.getFunctionUrl("submitLead");
+    }
+    if (window.ENV && typeof window.ENV.getFunctionUrl === "function") {
+      return window.ENV.getFunctionUrl("submitLead");
+    }
+    return null;
+  }
+  var FN = _resolveSubmitLeadUrl();
   var KEY = "pz_attr_v1";
 
   /* ---------- attribution ---------- */
@@ -122,11 +131,13 @@
       var phone = form.phone.value.replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
       if (form.name.value.trim().length < 2) { err.textContent = "Please enter your name."; return; }
       if (!/^[6-9]\d{9}$/.test(phone)) { err.textContent = "Please enter a valid 10-digit mobile number."; return; }
+      var fnUrl = FN || _resolveSubmitLeadUrl();
+      if (!fnUrl) { err.textContent = "Callback service is unavailable in this environment. Please call 9945095453."; return; }
       submit.disabled = true; submit.textContent = "Sending…";
       var payload = { name: form.name.value, phone: phone, service: form.service.value, area: form.area.value, date: form.date.value,
         notes: form.notes.value, website: form.website.value, when: form.when.value, homeSize: form.homeSize.value, page: location.pathname, lang: (document.documentElement.lang || "en").slice(0, 2),
         attribution: window.pzAttribution() };
-      fetch(FN, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: payload }) })
+      fetch(fnUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: payload }) })
         .then(function (r) { return r.json().catch(function () { return {}; }); })
         .then(function (j) {
           if (j && j.error) throw new Error(j.error.message || "Could not send.");

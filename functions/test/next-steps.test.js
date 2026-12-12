@@ -24,7 +24,7 @@ ok("business + photo-estimate pages: create leads (spam-protected), photos via W
 const bal = fs.readFileSync(path.join(__dirname, "..", "balance.js"), "utf8");
 assert.ok(/cashCollected: \(Number\(bd\.cashCollected\) \|\| 0\) \+ \(method === "cash" \? amount : 0\)/.test(bal));
 const drv = pub("driver.html");
-assert.ok(/RIDER_PLATFORM_PCT = 10/.test(drv) && /Cash you hold/.test(drv) && /Pending payout/.test(drv) && /You owe PackZen/.test(drv) && /riderPaidAmount/.test(drv));
+assert.ok((/RIDER_PLATFORM_PCT\s*=\s*10/.test(drv) || (/getRiderPlatformPct\(\)/.test(drv) && /platformCommissionPercent/.test(drv) && /return 10;/.test(drv))) && /Cash you hold/.test(drv) && /Pending payout/.test(drv) && /You owe PackZen/.test(drv) && /riderPaidAmount/.test(drv));
 const adm = pub("admin.html");
 assert.ok(/function opsRecordPayout/.test(adm) && /riderPaidAmount: already\+amt/.test(adm));
 ok("rider earnings: real share after 10% fee, cash held, paid out, pending; admin records payouts from the Operations board");

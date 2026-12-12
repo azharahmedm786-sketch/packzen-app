@@ -233,11 +233,13 @@
   <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-functions-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-storage-compat.js"></script>
 
 <script src="env-config.js"></script>
 <script src="firebase-config.js"></script>
 <script src="payment-state.js"></script>
 <script src="booking-format.js"></script>
+<script src="pricing-engine-v2.js"></script>
 
 <script>
 /* ================================================================
@@ -484,7 +486,6 @@ function buildShell(adminName) {
     <div class="nav-item" onclick="showSection('partners',this)"><span class="ni">🤝</span> Partners <span class="svc-count" id="partnersPendingCount" style="margin-left:auto"></span></div>
     <div class="nav-item" onclick="showSection('leads',this)"><span class="ni">📞</span> Leads <span class="svc-count" id="leadsNewCount" style="margin-left:auto"></span></div>
     <div class="nav-item" onclick="showSection('bookings',this)"><span class="ni">📦</span> Bookings</div>
-    <div class="nav-item" onclick="showSection('parcel',this)"><span class="ni">🛵</span> Parcels (history)</div>
     <div class="nav-item" onclick="showSection('drivers',this)"><span class="ni">🚚</span> Drivers</div>
     <div class="sb-role">Ecosystem</div>
     <div class="nav-item" onclick="showSection('owner',this)"><span class="ni">⚡</span> Owner Console</div>
@@ -497,6 +498,7 @@ function buildShell(adminName) {
     <div class="sb-role">Manage</div>
     <div class="nav-item" onclick="showSection('customers',this)"><span class="ni">👥</span> Customers</div>
     <div class="nav-item" onclick="showSection('services',this)"><span class="ni">🧰</span> Services Catalog</div>
+    <div class="nav-item" onclick="showSection('pricing',this)"><span class="ni">💰</span> Pricing &amp; Offers</div>
     <div class="nav-item" onclick="showSection('reviews',this)"><span class="ni">⭐</span> Reviews</div>
     <div class="nav-item" onclick="showSection('cancels',this)"><span class="ni">✕</span> Cancellations</div>
     <div class="nav-item" onclick="showSection('claims',this)"><span class="ni">🔧</span> Damage Claims</div>
@@ -512,6 +514,7 @@ function buildShell(adminName) {
     <div class="topbar">
       <h1 id="sectionTitle">Overview</h1>
       <div class="topbar-right">
+        <button type="button" id="pzTopCreateBookingBtn" class="btn-primary-sm" style="background:linear-gradient(135deg,#0E6B3E,#15803d);color:#fff;font-weight:800" onclick="showSection('bookings');setTimeout(()=>window.PZBookingMgr&&window.PZBookingMgr.openCreate(),60)">+ CREATE NEW BOOKING</button>
         <span class="session-timer" id="sessionTimerDisplay">Session: 120m</span>
         <button class="theme-btn" onclick="toggleAdminTheme()">🌙</button>
         <div class="admin-badge">🔐 Admin</div>
@@ -602,28 +605,6 @@ function buildShell(adminName) {
         <tbody id="bookingsTable"><tr class="empty-row"><td colspan="9">Loading...</td></tr></tbody></table>
       </div>
     </div>
-    <!-- PARCEL -->
-    <div class="section" id="sectionParcel">
-      <div class="stats-grid">
-        <div class="stat-card"><div class="sc-lbl">Total Parcel Orders</div><div class="sc-val" id="parcelTotalOrders">0</div><div class="sc-sub">All time</div></div>
-        <div class="stat-card"><div class="sc-lbl">Parcel Revenue</div><div class="sc-val" id="parcelRevenue" style="font-size:1.4rem;color:#00c96e">₹0</div><div class="sc-sub">Total</div></div>
-        <div class="stat-card"><div class="sc-lbl">Completed Parcels</div><div class="sc-val" id="parcelCompleted">0</div><div class="sc-sub">Delivered</div></div>
-        <div class="stat-card"><div class="sc-lbl">Active Parcels</div><div class="sc-val" id="parcelActive" style="color:#d97706">0</div><div class="sc-sub">In progress</div></div>
-      </div>
-      <div class="table-card">
-        <div class="table-hdr">
-          <div class="table-title">Parcel Bookings</div>
-          <div class="table-actions">
-            <input type="text" id="parcelSearch" placeholder="Search ID or Phone..." class="search-input" onkeyup="filterParcel(this.value)">
-            <button class="btn-export" onclick="loadParcelBookings()">🔄 Refresh</button>
-          </div>
-        </div>
-        <table>
-          <thead><tr><th>ID</th><th>Customer</th><th>Pickup</th><th>Delivery</th><th>Fare</th><th>Status</th><th>Date</th></tr></thead>
-          <tbody id="parcelTable"><tr class="empty-row"><td colspan="7">Loading...</td></tr></tbody>
-        </table>
-      </div>
-    </div>
 
     <!-- DRIVERS -->
     <div class="section" id="sectionDrivers">
@@ -647,10 +628,10 @@ function buildShell(adminName) {
               <label class="field-label" style="margin-top:0">Vehicle Type</label>
               <select id="newDriverVehicle">
                 <option value="">Select vehicle</option>
-                <option value="Tata Ace">🛻 Tata Ace (Small)</option>
-                <option value="14 ft Truck">🚚 14 ft Truck (Medium)</option>
-                <option value="17 ft Truck">🚛 17 ft Truck (Large)</option>
-                <option value="22 ft Truck">🚜 22 ft Truck (XL)</option>
+                <option value="tata_ace">🛻 Tata Ace (Small)</option>
+                <option value="truck_14ft">🚚 14 ft Truck (Medium)</option>
+                <option value="truck_17ft">🚛 17 ft Truck (Large)</option>
+                <option value="truck_22ft">🚜 22 ft Truck (XL)</option>
               </select>
             </div>
             <div>
@@ -834,24 +815,167 @@ function buildShell(adminName) {
         </div>
       </div>
     </div>
+    <!-- PRICING & OFFERS CONTROL CENTER -->
+    <div class="section" id="sectionPricing">
+      <div class="table-card" style="margin-bottom:20px;">
+        <div class="table-hdr">
+          <div class="table-title">💰 Central Pricing &amp; Offers Control</div>
+          <button type="button" class="btn-export" onclick="loadPricingControlPanel(true)">🔄 Reload Live Config</button>
+        </div>
+        <form onsubmit="savePricingControlPanel(event)" style="padding:20px;display:flex;flex-direction:column;gap:20px;">
+          <fieldset style="border:1px solid var(--border);border-radius:12px;padding:16px;">
+            <legend style="font-weight:700;padding:0 8px;">💳 Payment, Discounts &amp; Base Policy</legend>
+            <div class="promo-form" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;">
+              <div><label class="field-label" for="pc_advancePercent" style="margin-top:0">Advance Token (%)</label><input id="pc_advancePercent" type="number" inputmode="numeric" min="5" max="50" step="1" required></div>
+              <div><label class="field-label" for="pc_fullPaymentDiscount" style="margin-top:0">Full Online Discount (₹)</label><input id="pc_fullPaymentDiscount" type="number" inputmode="numeric" min="0" max="5000" step="1" required></div>
+              <div><label class="field-label" for="pc_minimumFare" style="margin-top:0">Minimum Move Fare (₹)</label><input id="pc_minimumFare" type="number" inputmode="numeric" min="500" max="50000" step="1" required></div>
+              <div><label class="field-label" for="pc_platformCommission" style="margin-top:0">Platform Commission (%)</label><input id="pc_platformCommission" type="number" inputmode="numeric" min="0" max="50" step="1" required></div>
+              <div><label class="field-label" for="pc_referralAmount" style="margin-top:0">Referral Discount (₹)</label><input id="pc_referralAmount" type="number" inputmode="numeric" min="0" max="2000" step="1" required></div>
+              <div><label class="field-label" for="pc_maxPromoPct" style="margin-top:0">Max Promo Cap (%)</label><input id="pc_maxPromoPct" type="number" inputmode="numeric" min="0" max="50" step="1" required></div>
+              <div><label class="field-label" for="pc_cancellationFee" style="margin-top:0">Post-Assign Cancel Fee (₹)</label><input id="pc_cancellationFee" type="number" inputmode="numeric" min="0" max="5000" step="1" required></div>
+              <div><label class="field-label" for="pc_minAdvance" style="margin-top:0">Min Online Advance (₹)</label><input id="pc_minAdvance" type="number" inputmode="numeric" min="50" max="10000" step="1" required></div>
+              <div><label class="field-label" for="pc_minFull" style="margin-top:0">Min Full Pay (₹)</label><input id="pc_minFull" type="number" inputmode="numeric" min="50" max="20000" step="1" required></div>
+              <div><label class="field-label" for="pc_maxOnline" style="margin-top:0">Max Online Order (₹)</label><input id="pc_maxOnline" type="number" inputmode="numeric" min="1000" max="500000" step="1" required></div>
+              <div><label class="field-label" for="pc_gstPercent" style="margin-top:0">Default Tax / GST (%)</label><input id="pc_gstPercent" type="number" inputmode="numeric" min="0" max="28" step="1" required></div>
+            </div>
+            <label style="display:inline-flex;gap:8px;align-items:center;font-size:.84rem;margin-top:10px;cursor:pointer;">
+              <input type="checkbox" id="pc_gstEnabled" style="width:auto"> Enable explicit GST breakdown on quotes &amp; bills (0% = tax-inclusive default)
+            </label>
+          </fieldset>
+
+          <fieldset style="border:1px solid var(--border);border-radius:12px;padding:16px;overflow-x:auto;">
+            <legend style="font-weight:700;padding:0 8px;">🚚 PackZen Logistics — Vehicle Rates</legend>
+            <table>
+              <thead><tr><th>Vehicle</th><th>Base Fare (₹)</th><th>Included Km</th><th>Extra ₹/Km</th><th>Helpers Included</th><th>Capacity (units)</th><th>Free Wait (min)</th><th>Wait ₹/Hr</th></tr></thead>
+              <tbody>
+                <tr><td><strong>Tata Ace</strong></td><td><input id="pc_v_tata_ace_baseFare" aria-label="Tata Ace base fare" type="number" min="100" required style="width:90px"></td><td><input id="pc_v_tata_ace_baseKm" aria-label="Tata Ace included km" type="number" min="0" required style="width:70px"></td><td><input id="pc_v_tata_ace_perKm" aria-label="Tata Ace per km rate" type="number" min="1" required style="width:70px"></td><td><input id="pc_v_tata_ace_helpers" aria-label="Tata Ace helpers" type="number" min="0" required style="width:65px"></td><td><input id="pc_v_tata_ace_cap" aria-label="Tata Ace capacity" type="number" min="10" required style="width:70px"></td><td><input id="pc_v_tata_ace_waitFree" aria-label="Tata Ace free wait mins" type="number" min="0" required style="width:70px"></td><td><input id="pc_v_tata_ace_waitHr" aria-label="Tata Ace overtime rate" type="number" min="0" required style="width:80px"></td></tr>
+                <tr><td><strong>14 ft Truck</strong></td><td><input id="pc_v_truck_14ft_baseFare" aria-label="14 ft Truck base fare" type="number" min="100" required style="width:90px"></td><td><input id="pc_v_truck_14ft_baseKm" aria-label="14 ft Truck included km" type="number" min="0" required style="width:70px"></td><td><input id="pc_v_truck_14ft_perKm" aria-label="14 ft Truck per km rate" type="number" min="1" required style="width:70px"></td><td><input id="pc_v_truck_14ft_helpers" aria-label="14 ft Truck helpers" type="number" min="0" required style="width:65px"></td><td><input id="pc_v_truck_14ft_cap" aria-label="14 ft Truck capacity" type="number" min="10" required style="width:70px"></td><td><input id="pc_v_truck_14ft_waitFree" aria-label="14 ft Truck free wait mins" type="number" min="0" required style="width:70px"></td><td><input id="pc_v_truck_14ft_waitHr" aria-label="14 ft Truck overtime rate" type="number" min="0" required style="width:80px"></td></tr>
+                <tr><td><strong>17 ft Truck</strong></td><td><input id="pc_v_truck_17ft_baseFare" aria-label="17 ft Truck base fare" type="number" min="100" required style="width:90px"></td><td><input id="pc_v_truck_17ft_baseKm" aria-label="17 ft Truck included km" type="number" min="0" required style="width:70px"></td><td><input id="pc_v_truck_17ft_perKm" aria-label="17 ft Truck per km rate" type="number" min="1" required style="width:70px"></td><td><input id="pc_v_truck_17ft_helpers" aria-label="17 ft Truck helpers" type="number" min="0" required style="width:65px"></td><td><input id="pc_v_truck_17ft_cap" aria-label="17 ft Truck capacity" type="number" min="10" required style="width:70px"></td><td><input id="pc_v_truck_17ft_waitFree" aria-label="17 ft Truck free wait mins" type="number" min="0" required style="width:70px"></td><td><input id="pc_v_truck_17ft_waitHr" aria-label="17 ft Truck overtime rate" type="number" min="0" required style="width:80px"></td></tr>
+                <tr><td><strong>22 ft Truck</strong></td><td><input id="pc_v_truck_22ft_baseFare" aria-label="22 ft Truck base fare" type="number" min="100" required style="width:90px"></td><td><input id="pc_v_truck_22ft_baseKm" aria-label="22 ft Truck included km" type="number" min="0" required style="width:70px"></td><td><input id="pc_v_truck_22ft_perKm" aria-label="22 ft Truck per km rate" type="number" min="1" required style="width:70px"></td><td><input id="pc_v_truck_22ft_helpers" aria-label="22 ft Truck helpers" type="number" min="0" required style="width:65px"></td><td><input id="pc_v_truck_22ft_cap" aria-label="22 ft Truck capacity" type="number" min="10" required style="width:70px"></td><td><input id="pc_v_truck_22ft_waitFree" aria-label="22 ft Truck free wait mins" type="number" min="0" required style="width:70px"></td><td><input id="pc_v_truck_22ft_waitHr" aria-label="22 ft Truck overtime rate" type="number" min="0" required style="width:80px"></td></tr>
+              </tbody>
+            </table>
+          </fieldset>
+
+          <fieldset style="border:1px solid var(--border);border-radius:12px;padding:16px;">
+            <legend style="font-weight:700;padding:0 8px;">👷 Labour, Floors, Packaging &amp; Storage</legend>
+            <div class="promo-form" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;">
+              <div><label class="field-label" for="pc_labour_helper" style="margin-top:0">Helper Rate (₹/helper)</label><input id="pc_labour_helper" type="number" min="0" required></div>
+              <div><label class="field-label" for="pc_floor_withLift" style="margin-top:0">Floor With Lift (₹)</label><input id="pc_floor_withLift" type="number" min="0" required></div>
+              <div><label class="field-label" for="pc_floor_withoutLift" style="margin-top:0">Floor No Lift (₹)</label><input id="pc_floor_withoutLift" type="number" min="0" required></div>
+              <div><label class="field-label" for="pc_floor_heavy" style="margin-top:0">Heavy Stair Fee (₹)</label><input id="pc_floor_heavy" type="number" min="0" required></div>
+              <div><label class="field-label" for="pc_pkg_basic" style="margin-top:0">Move Vol. Basic (₹/unit)</label><input id="pc_pkg_basic" type="number" min="0" required></div>
+              <div><label class="field-label" for="pc_pkg_premium" style="margin-top:0">Move Vol. Bubble (₹/unit)</label><input id="pc_pkg_premium" type="number" min="0" required></div>
+              <div><label class="field-label" for="pc_pkg_ultra" style="margin-top:0">Move Wooden Crate (₹/unit)</label><input id="pc_pkg_ultra" type="number" min="0" required></div>
+              <div><label class="field-label" for="pc_longCarry" style="margin-top:0">Long Carry (₹/meter)</label><input id="pc_longCarry" type="number" min="0" required></div>
+              <div><label class="field-label" for="pc_storagePerDay" style="margin-top:0">Storage Charge (₹/day)</label><input id="pc_storagePerDay" type="number" min="0" required></div>
+            </div>
+          </fieldset>
+
+          <fieldset style="border:1px solid var(--border);border-radius:12px;padding:16px;">
+            <legend style="font-weight:700;padding:0 8px;">📦 Confirmed Packing Packages &amp; Cartons (Customer-Facing)</legend>
+            <p style="font-size:.82rem;color:var(--text-muted);margin:0 0 12px;">Single-layer uses stretch film. Multi-layer uses foam or bubble wrap + stretch film. &gt;10 items or unusually heavy/fragile items always require manual quote. No 30 kg limit.</p>
+            <div class="promo-form" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px;">
+              <div><label class="field-label" for="pc_pk_5_single" style="margin-top:0">1–5 Items Single-Layer (₹)</label><input id="pc_pk_5_single" type="number" min="100" required></div>
+              <div><label class="field-label" for="pc_pk_5_multi" style="margin-top:0">1–5 Items Multi-Layer (₹)</label><input id="pc_pk_5_multi" type="number" min="100" required></div>
+              <div><label class="field-label" for="pc_pk_10_single" style="margin-top:0">6–10 Items Single-Layer (₹)</label><input id="pc_pk_10_single" type="number" min="100" required></div>
+              <div><label class="field-label" for="pc_pk_10_multi" style="margin-top:0">6–10 Items Multi-Layer (₹)</label><input id="pc_pk_10_multi" type="number" min="100" required></div>
+              <div><label class="field-label" for="pc_carton_box" style="margin-top:0">Carton Box 1.5×2 ft (₹/box)</label><input id="pc_carton_box" type="number" min="10" required></div>
+            </div>
+          </fieldset>
+
+          <fieldset style="border:1px dashed #d97706;background:rgba(217,119,6,0.05);border-radius:12px;padding:16px;">
+            <legend style="font-weight:700;padding:0 8px;color:#b45309;">🔒 Private Internal Material Purchase Costs (Admin-Only — Never Exposed Publicly)</legend>
+            <p style="font-size:.82rem;color:var(--text-muted);margin:0 0 12px;">Used only for Admin margin tracking &amp; material cost estimation. Stripped from <code>getPublicPricingConfig</code> and all public pages.</p>
+            <div class="promo-form" style="grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px;">
+              <div><label class="field-label" for="pc_cost_stretch5kg" style="margin-top:0">Stretch Film Roll 5 kg (₹)</label><input id="pc_cost_stretch5kg" type="number" min="0" required><small id="pc_cost_stretch_kg_hint" style="display:block;color:var(--text-muted);font-size:.75rem;margin-top:3px;">₹500 / kg</small></div>
+              <div><label class="field-label" for="pc_cost_bubble5kg" style="margin-top:0">Bubble Wrap Roll 5 kg (₹)</label><input id="pc_cost_bubble5kg" type="number" min="0" required><small id="pc_cost_bubble_kg_hint" style="display:block;color:var(--text-muted);font-size:.75rem;margin-top:3px;">₹560 / kg</small></div>
+              <div><label class="field-label" for="pc_cost_foam4x6" style="margin-top:0">Foam Sheet 4×6 ft (₹/sheet)</label><input id="pc_cost_foam4x6" type="number" min="0" required></div>
+              <div><label class="field-label" for="pc_cost_carton" style="margin-top:0">Regular Carton Cost (₹/box)</label><input id="pc_cost_carton" type="number" min="0" required></div>
+            </div>
+          </fieldset>
+
+          <fieldset style="border:1px solid var(--border);border-radius:12px;padding:16px;">
+            <legend style="font-weight:700;padding:0 8px;">❄️ Move Add-ons, Multipliers &amp; Automatic Offers</legend>
+            <div class="promo-form" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;">
+              <div><label class="field-label" for="pc_sp_acUninst" style="margin-top:0">Move AC Uninstall (₹)</label><input id="pc_sp_acUninst" type="number" min="0" required></div>
+              <div><label class="field-label" for="pc_sp_acInst" style="margin-top:0">Move AC Install (₹)</label><input id="pc_sp_acInst" type="number" min="0" required></div>
+              <div><label class="field-label" for="pc_sp_carpenter" style="margin-top:0">Move Carpenter (₹)</label><input id="pc_sp_carpenter" type="number" min="0" required></div>
+              <div><label class="field-label" for="pc_sp_electrician" style="margin-top:0">Move Electrician (₹)</label><input id="pc_sp_electrician" type="number" min="0" required></div>
+              <div><label class="field-label" for="pc_sp_crane" style="margin-top:0">Balcony Crane (₹)</label><input id="pc_sp_crane" type="number" min="0" required></div>
+              <div><label class="field-label" for="pc_mul_dense" style="margin-top:0">Dense Traffic Factor</label><input id="pc_mul_dense" type="number" step="0.01" min="0.5" max="3" required></div>
+              <div><label class="field-label" for="pc_mul_night" style="margin-top:0">Night Shift Factor</label><input id="pc_mul_night" type="number" step="0.01" min="0.5" max="3" required></div>
+              <div><label class="field-label" for="pc_mul_interstate" style="margin-top:0">Interstate Factor</label><input id="pc_mul_interstate" type="number" step="0.01" min="1" max="2.5" required></div>
+              <div><label class="field-label" for="pc_ws_percent" style="margin-top:0">Weekday Saver (%)</label><input id="pc_ws_percent" type="number" min="0" max="30" required></div>
+              <div><label class="field-label" for="pc_ws_from" style="margin-top:0">Weekday From Day</label><input id="pc_ws_from" type="number" min="1" max="31" required></div>
+              <div><label class="field-label" for="pc_ws_to" style="margin-top:0">Weekday To Day</label><input id="pc_ws_to" type="number" min="1" max="31" required></div>
+              <div><label class="field-label" for="pc_mm_price" style="margin-top:0">Mini Move Flat (₹)</label><input id="pc_mm_price" type="number" min="500" required></div>
+              <div><label class="field-label" for="pc_mm_items" style="margin-top:0">Mini Move Max Items</label><input id="pc_mm_items" type="number" min="1" max="50" required></div>
+              <div><label class="field-label" for="pc_mm_km" style="margin-top:0">Mini Move Max Km</label><input id="pc_mm_km" type="number" min="1" max="100" required></div>
+            </div>
+          </fieldset>
+
+          <fieldset style="border:1px solid var(--border);border-radius:12px;padding:16px;">
+            <legend style="font-weight:700;padding:0 8px;">💻 PackZen Digital Packages &amp; Care Plan</legend>
+            <div class="promo-form" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;">
+              <div><label class="field-label" for="pc_dig_starter" style="margin-top:0">Starter Website (₹)</label><input id="pc_dig_starter" type="number" min="500" required></div>
+              <div><label class="field-label" for="pc_dig_business" style="margin-top:0">Business Website (₹)</label><input id="pc_dig_business" type="number" min="500" required></div>
+              <div><label class="field-label" for="pc_dig_ecommerce" style="margin-top:0">Advanced / E-comm (₹)</label><input id="pc_dig_ecommerce" type="number" min="500" required></div>
+              <div><label class="field-label" for="pc_dig_care" style="margin-top:0">Care Plan (₹/month)</label><input id="pc_dig_care" type="number" min="0" required></div>
+              <div><label class="field-label" for="pc_dig_advPct" style="margin-top:0">Digital Advance (%)</label><input id="pc_dig_advPct" type="number" min="10" max="100" required></div>
+            </div>
+          </fieldset>
+
+          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;background:var(--surface2);padding:14px;border-radius:12px;">
+            <div style="flex:1 1 260px;display:flex;flex-direction:column;gap:6px;">
+              <label for="pc_changeNote" style="font-size:.82rem;font-weight:600;">Audit Note (optional)</label>
+              <input id="pc_changeNote" type="text" placeholder="e.g. Q4 Diwali promo / fuel adjustment" maxlength="200">
+              <label style="display:flex;gap:8px;align-items:center;font-size:.82rem;cursor:pointer;">
+                <input type="checkbox" id="pc_syncCatalog" checked style="width:auto"> Sync matching Packing &amp; Digital catalog package prices automatically
+              </label>
+            </div>
+            <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;">
+              <button type="submit" class="btn-primary-sm" id="pc_saveBtn">💾 Save &amp; Publish Live Pricing</button>
+              <span id="pc_saveStatus" role="status" aria-live="polite" style="font-size:.82rem;color:var(--text-muted)"></span>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      <div class="table-card">
+        <div class="table-hdr"><div class="table-title">📜 Pricing Change Audit Log</div></div>
+        <div style="overflow-x:auto">
+          <table>
+            <thead><tr><th>When</th><th>Admin</th><th>Note</th><th>Changes</th></tr></thead>
+            <tbody id="pc_historyTable"><tr class="empty-row"><td colspan="4">Open tab to load history…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
     <!-- PROMOS -->
     <div class="section" id="sectionPromos">
       <div class="table-card" style="margin-bottom:20px;">
-        <div class="table-hdr"><div class="table-title">Create Promo Code</div></div>
+        <div class="table-hdr"><div class="table-title">Create / Update Promo Code</div></div>
         <div style="padding:20px;">
-          <div class="promo-form">
-            <div><label class="field-label" style="margin-top:0">Code</label><input id="promoCode" placeholder="e.g. SAVE200" style="text-transform:uppercase"></div>
-            <div><label class="field-label" style="margin-top:0">Type</label><select id="promoType"><option value="flat">Flat (₹)</option><option value="percent">Percent (%)</option></select></div>
-            <div><label class="field-label" style="margin-top:0">Value</label><input id="promoValue" type="number" placeholder="e.g. 200"></div>
-            <div><label class="field-label" style="margin-top:0">Max Uses</label><input id="promoMax" type="number" placeholder="e.g. 100"></div>
+          <div class="promo-form" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;">
+            <div><label class="field-label" for="promoCode" style="margin-top:0">Code</label><input id="promoCode" placeholder="e.g. SAVE200" style="text-transform:uppercase"></div>
+            <div><label class="field-label" for="promoType" style="margin-top:0">Type</label><select id="promoType"><option value="flat">Flat (₹)</option><option value="percent">Percent (%)</option></select></div>
+            <div><label class="field-label" for="promoValue" style="margin-top:0">Value</label><input id="promoValue" type="number" min="1" placeholder="e.g. 200"></div>
+            <div><label class="field-label" for="promoMax" style="margin-top:0">Max Uses</label><input id="promoMax" type="number" min="1" placeholder="e.g. 100"></div>
+            <div><label class="field-label" for="promoMinOrder" style="margin-top:0">Min Order (₹)</label><input id="promoMinOrder" type="number" min="0" placeholder="0 = none"></div>
+            <div><label class="field-label" for="promoMaxDiscount" style="margin-top:0">Max Discount Cap (₹)</label><input id="promoMaxDiscount" type="number" min="0" placeholder="Optional for %"></div>
+            <div><label class="field-label" for="promoStartsAt" style="margin-top:0">Starts At</label><input id="promoStartsAt" type="date"></div>
+            <div><label class="field-label" for="promoExpiresAt" style="margin-top:0">Expires At</label><input id="promoExpiresAt" type="date"></div>
           </div>
-          <button class="btn-primary-sm" onclick="createPromo()">+ Create Promo Code</button>
+          <label style="display:inline-flex;gap:8px;align-items:center;font-size:.86rem;margin:10px 0;cursor:pointer;">
+            <input type="checkbox" id="promoFirstOnly" style="width:auto"> First booking only (new customers)
+          </label><br>
+          <button class="btn-primary-sm" onclick="createPromo()">+ Save Promo Code</button>
         </div>
       </div>
       <div class="table-card">
         <div class="table-hdr"><div class="table-title">Active Promo Codes</div></div>
-        <table><thead><tr><th>Code</th><th>Type</th><th>Value</th><th>Used</th><th>Max</th><th>Status</th><th>Action</th></tr></thead>
-        <tbody id="promosTable"><tr class="empty-row"><td colspan="7">No promos yet.</td></tr></tbody></table>
+        <table><thead><tr><th>Code</th><th>Type</th><th>Value</th><th>Rules</th><th>Used</th><th>Max</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody id="promosTable"><tr class="empty-row"><td colspan="8">No promos yet.</td></tr></tbody></table>
       </div>
     </div>
     <!-- CANCELLATIONS -->
@@ -1072,58 +1196,6 @@ let revenueChart = null;
 let expandedBookingId = null;
 let filteredBookings = [];
 
-/* ── PARCEL MANAGEMENT ── */
-let allParcelBookings = [];
-function loadParcelBookings() {
-  window._firebase.db.collection("parcelBookings").orderBy("createdAt", "desc").get().then(snap => {
-    allParcelBookings = [];
-    let rev = 0, completed = 0, active = 0;
-    snap.forEach(doc => {
-      const d = doc.data();
-      d.id = doc.id;
-      allParcelBookings.push(d);
-      if (d.status === 'delivered') { completed++; rev += (d.totalFare || 0); }
-      else if (d.status !== 'cancelled') active++;
-    });
-    document.getElementById("parcelTotalOrders").textContent = allParcelBookings.length;
-    document.getElementById("parcelRevenue").textContent = "₹" + rev.toLocaleString('en-IN');
-    document.getElementById("parcelCompleted").textContent = completed;
-    document.getElementById("parcelActive").textContent = active;
-    renderParcelBookings(allParcelBookings);
-  });
-}
-function renderParcelBookings(list) {
-  const tb = document.getElementById("parcelTable");
-  tb.innerHTML = "";
-  if (!list.length) return tb.innerHTML="<tr class='empty-row'><td colspan='7'>No parcel bookings found.</td></tr>";
-  list.forEach(raw => {
-    const b = escFields(raw);
-    const d = b.createdAt ? b.createdAt.toDate().toLocaleDateString('en-IN') : "--";
-    const st = b.status || "confirmed";
-    const stColor = st==="delivered"?"color:#16a34a":st==="cancelled"?"color:#dc2626":"color:#d97706";
-    const tr = document.createElement("tr");
-    tr.innerHTML = `
-      <td style="font-family:'Space Grotesk',sans-serif;font-weight:700;">${b.bookingId||b.id}</td>
-      <td><b>${b.customerName||"--"}</b><br><small style="color:var(--text-muted)">${b.customerPhone||"--"}</small></td>
-      <td><span class="truncate" style="display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${b.pickupAddress}">${b.pickupAddress||"--"}</span></td>
-      <td><span class="truncate" style="display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${b.deliveryAddress}">${b.deliveryAddress||"--"}</span></td>
-      <td style="font-weight:700;">₹${Number(raw.totalFare)||0}</td>
-      <td style="font-weight:700;text-transform:capitalize;${stColor}">${st}</td>
-      <td style="font-size:0.85rem;color:var(--text-muted);">${d}</td>
-    `;
-    tb.appendChild(tr);
-  });
-}
-function filterParcel(query) {
-  query = query.toLowerCase();
-  const f = allParcelBookings.filter(b =>
-    (b.bookingId&&b.bookingId.toLowerCase().includes(query)) ||
-    (b.customerPhone&&b.customerPhone.includes(query)) ||
-    (b.customerName&&b.customerName.toLowerCase().includes(query))
-  );
-  renderParcelBookings(f);
-}
-
 function showShell(name) {
   document.getElementById("adminLogin").style.display = "none";
   buildShell(name); // ✅ Inject admin HTML now — not before
@@ -1135,7 +1207,9 @@ function showShell(name) {
     setTimeout(() => { const b = document.querySelector(".theme-btn"); if(b) b.textContent="☀️"; }, 100);
   }
   startSessionTimer(); // ✅ Start 2-hour session countdown
+  window.adminUser = adminUser;
   loadAll();
+  if (window.pzEco && typeof window.pzEco.init === "function") window.pzEco.init();
 }
 
 function requireAdmin(cb) {
@@ -1165,6 +1239,7 @@ function loadAll() {
 function loadBookings() {
   window._firebase.db.collection("bookings").orderBy("createdAt","desc").onSnapshot(snap => {
     allBookings = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    window.allBookings = allBookings;
     filteredBookings = allBookings;
     updateStats(); renderOverview(); filterBookings(document.getElementById('searchInput') ? document.getElementById('searchInput').value : ''); renderCharts();
   });
@@ -1600,9 +1675,21 @@ function createPromo() {
     const type=document.getElementById("promoType").value;
     const value=Number(document.getElementById("promoValue").value);
     const max=Number(document.getElementById("promoMax").value)||999;
-    if (!code||!value) { toast("⚠️ Fill in code & value"); return; }
-    window._firebase.db.collection("promos").doc(code).set({ code, type, value, max, used:0, active:true, createdAt:firebase.firestore.FieldValue.serverTimestamp() })
-      .then(()=>{ toast("✅ Promo created: "+code); document.getElementById("promoCode").value=""; document.getElementById("promoValue").value=""; })
+    const minOrder=Number(document.getElementById("promoMinOrder")?.value)||0;
+    const maxDiscount=Number(document.getElementById("promoMaxDiscount")?.value)||0;
+    const startsVal=document.getElementById("promoStartsAt")?.value||"";
+    const expiresVal=document.getElementById("promoExpiresAt")?.value||"";
+    const firstBookingOnly=!!document.getElementById("promoFirstOnly")?.checked;
+    if (!code||!value||value<=0) { toast("⚠️ Fill in valid code & value"); return; }
+    if (!/^[A-Z0-9_-]{3,32}$/.test(code)) { toast("⚠️ Code must be 3-32 letters/numbers/dashes"); return; }
+    if (type==="percent" && value>100) { toast("⚠️ Percentage cannot exceed 100%"); return; }
+    const doc = { code, type, value, max, used:0, active:true, firstBookingOnly, createdAt:firebase.firestore.FieldValue.serverTimestamp() };
+    if (minOrder>0) doc.minOrder=minOrder;
+    if (maxDiscount>0) doc.maxDiscount=maxDiscount;
+    if (startsVal) doc.startsAt=startsVal+"T00:00:00+05:30";
+    if (expiresVal) doc.expiresAt=expiresVal+"T23:59:59+05:30";
+    window._firebase.db.collection("promos").doc(code).set(doc, { merge:true })
+      .then(()=>{ toast("✅ Promo saved: "+code); ["promoCode","promoValue","promoMinOrder","promoMaxDiscount","promoStartsAt","promoExpiresAt"].forEach(id=>{const e=document.getElementById(id);if(e)e.value="";}); if(document.getElementById("promoFirstOnly")) document.getElementById("promoFirstOnly").checked=false; })
       .catch(e=>toast("❌ "+e.message));
   });
 }
@@ -1611,11 +1698,19 @@ function deletePromo(id) { requireAdmin(()=>{ if(!confirm("Delete promo?"))retur
 function renderPromos() {
   const tbody = document.getElementById("promosTable");
   if (!tbody) return;
-  if (!allPromos.length) { tbody.innerHTML = '<tr class="empty-row"><td colspan="7">No promo codes yet</td></tr>'; return; }
-  tbody.innerHTML = allPromos.map(raw => { const p = escFields(raw); return `
+  if (!allPromos.length) { tbody.innerHTML = '<tr class="empty-row"><td colspan="8">No promo codes yet</td></tr>'; return; }
+  tbody.innerHTML = allPromos.map(raw => { const p = escFields(raw);
+    const rules = [
+      raw.minOrder ? "Min ₹"+raw.minOrder : "",
+      raw.maxDiscount ? "Cap ₹"+raw.maxDiscount : "",
+      raw.firstBookingOnly ? "1st booking" : "",
+      raw.expiresAt ? "Exp "+String(raw.expiresAt).slice(0,10) : ""
+    ].filter(Boolean).join(" · ") || "All orders";
+    return `
     <tr>
       <td><strong style="font-family: 'Space Grotesk',sans-serif;color:var(--primary)">${p.code}</strong></td>
       <td>${cap(p.type)}</td><td>${p.type==="percent"?p.value+"%":"₹"+p.value}</td>
+      <td style="font-size:.78rem;color:var(--text-muted)">${escapeHTML(rules)}</td>
       <td>${p.used||0}</td><td>${p.max||"∞"}</td>
       <td><span class="badge ${p.active?"badge-delivered":"badge-pending"}">${p.active?"Active":"Inactive"}</span></td>
       <td>
@@ -1633,12 +1728,14 @@ async function sendBroadcast() {
     const viaEmail=document.getElementById("sendEmail").checked;
     if (!msg) { toast("⚠️ Type a message first"); return; }
     const result=document.getElementById("broadcastResult");
-    result.textContent="⏳ Sending...";
+    result.textContent="⏳ Recording broadcast...";
     if (viaWA) window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`,"_blank");
-    await window._firebase.db.collection("broadcasts").add({ message:msg, via:[viaWA?"WhatsApp":"",viaEmail?"Email":""].filter(Boolean).join(", "), recipients:allCustomers.length, createdAt:firebase.firestore.FieldValue.serverTimestamp() });
-    result.textContent=`✅ Broadcast sent to ${allCustomers.length} customers!`;
+    await window._firebase.db.collection("broadcasts").add({ message:msg, via:[viaWA?"WhatsApp":"",viaEmail?"Email (queued/manual)":""].filter(Boolean).join(", "), recipients:allCustomers.length, createdAt:firebase.firestore.FieldValue.serverTimestamp() });
+    result.textContent = viaEmail
+      ? `📝 Broadcast logged (${allCustomers.length} customers). Bulk automated email dispatch requires external campaign configuration; WhatsApp compose opened if checked.`
+      : `✅ Broadcast logged & WhatsApp opened (${allCustomers.length} customers in directory).`;
     document.getElementById("broadcastMsg").value="";
-    toast("📢 Broadcast sent!");
+    toast("📢 Broadcast saved");
   });
 }
 
@@ -1717,7 +1814,7 @@ function showSection(name, el) {
   const sec = document.getElementById("section"+cap(name));
   if (sec) sec.classList.add("active");
   if (el) el.classList.add("active");
-  const titles = { overview:"Overview", ops:"Operations board", team:"Team", support:"Support", bills:"Bills", partners:"Partners", leads:"Leads", bookings:"Bookings", parcel:"Parcel Management", drivers:"Drivers", customers:"Customers", reviews:"Reviews", cancels:"Cancellations", claims:"Damage Claims", promos:"Promo Codes", services:"Services Catalog", broadcast:"Broadcast", analytics:"Business Analytics", owner:"Owner Daily Console", pipeline:"Unified Pipeline", homeservices:"Home Services & Technicians", digitalprojects:"PackZen Digital Projects", ledger:"Financial Ledger & P&L", prospects:"Sales Outreach", automation:"Automation Control Center" };
+  const titles = { overview:"Overview", ops:"Operations board", team:"Team", support:"Support", bills:"Bills", partners:"Partners", leads:"Leads", bookings:"Bookings", drivers:"Drivers", customers:"Customers", reviews:"Reviews", cancels:"Cancellations", claims:"Damage Claims", promos:"Promo Codes", pricing:"Pricing & Offers Control", services:"Services Catalog", broadcast:"Broadcast", analytics:"Business Analytics", owner:"Owner Daily Console", pipeline:"Unified Pipeline", homeservices:"Home Services & Technicians", digitalprojects:"PackZen Digital Projects", ledger:"Financial Ledger & P&L", prospects:"Sales Outreach", automation:"Automation Control Center" };
   const titleEl = document.getElementById("sectionTitle");
   if (titleEl) titleEl.textContent = titles[name] || cap(name);
   if (name==="overview") { renderCharts(); if (typeof loadReadiness === "function") loadReadiness(); if (window.pzEco) window.pzEco.renderOverviewKPIs(); }
@@ -1728,10 +1825,10 @@ function showSection(name, el) {
   if (name==="ledger" && window.pzEco) window.pzEco.renderLedger();
   if (name==="prospects" && window.pzEco) window.pzEco.renderProspects();
   if (name==="automation" && window.pzAutomation) window.pzAutomation.render();
-  if (name==="parcel")   loadParcelBookings();
   if (name==="leads")    loadLeads();
   if (name==="ops")      loadOps();
-  if (name==="partners") loadPartners();
+  if (name==="bookings" && window.PZBookingMgr) window.PZBookingMgr.refresh();
+  if (name==="partners") { loadPartners(); if (window.PZPartnerMgr) window.PZPartnerMgr.refresh(); }
   if (name==="team")     loadTeam();
   if (name==="support")  loadSupport();
   if (name==="bills" && typeof pzLoadBills === "function") pzLoadBills();
@@ -1740,6 +1837,7 @@ function showSection(name, el) {
   if (name==="deletion") loadDeletionRequests();
   if (name==="analytics") { renderAnalytics(); if (window.pzEco && typeof window.pzEco.renderAnalyticsBI === "function") window.pzEco.renderAnalyticsBI(); }
   if (name==="services" && typeof loadServicesCatalog === "function") loadServicesCatalog();
+  if (name==="pricing" && typeof loadPricingControlPanel === "function") loadPricingControlPanel();
 }
 
 function escapeHTML(str) {
@@ -1928,7 +2026,7 @@ async function openClaimDetail(docId) {
   const c = escFields(raw);
   const panel = document.getElementById("claimDetailPanel");
   const content = document.getElementById("claimDetailContent");
-  const photoHtml = raw.photos?.length ? raw.photos.map(safeImageSrc).filter(Boolean).map(p=>`<img src="${p}" style="width:80px;height:80px;object-fit:cover;border-radius:8px;border:2px solid var(--border)">`).join("") : "<span style='color:var(--text-muted);font-size:.82rem'>No photos attached</span>";
+  const photoHtml = raw.photos?.length ? raw.photos.map(safeImageSrc).filter(Boolean).map(p=>`<img src="${p}" alt="Booking photo" style="width:80px;height:80px;object-fit:cover;border-radius:8px;border:2px solid var(--border)">`).join("") : "<span style='color:var(--text-muted);font-size:.82rem'>No photos attached</span>";
   content.innerHTML = `
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:.6rem 1.2rem;margin-bottom:1rem;font-size:.85rem">
       <div><span style="color:var(--text-muted)">Claim ID:</span> <strong>${escapeHTML(docId.slice(0,8).toUpperCase())}</strong></div>
@@ -2370,6 +2468,7 @@ function loadLeads(){
   if (_leadsUnsub) return renderLeads();
   _leadsUnsub = window._firebase.db.collection("leads").orderBy("createdAtMs","desc").limit(500).onSnapshot(snap=>{
     _leads = snap.docs.map(d=>Object.assign({ id:d.id }, d.data()));
+    window._leads = _leads;
     const sel = document.getElementById("leadChannelFilter"), cur = sel.value;
     const chans = [...new Set(_leads.map(l=>l.channel||l.source||"direct"))].sort();
     sel.innerHTML = '<option value="all">All sources</option>' + chans.map(c=>'<option value="'+_lesc(c)+'">'+_lesc(c)+'</option>').join("");
@@ -2403,7 +2502,8 @@ function renderLeads(){
       '<td style="max-width:240px;white-space:pre-wrap"><small>'+_lesc(l.notes||"")+'</small></td>'+
       '<td style="white-space:nowrap"><a class="btn-primary-sm" href="tel:'+_lesc(l.phone)+'" onclick="setLeadStatus(\''+l.id+'\',\'contacted\',true)">Call</a> '+
         '<a class="btn-primary-sm" target="_blank" rel="noopener" href="'+wa+'">WhatsApp</a> '+
-        '<button class="btn-primary-sm" onclick="addLeadNote(\''+l.id+'\')">Note</button></td></tr>';
+        '<button class="btn-primary-sm" onclick="addLeadNote(\''+l.id+'\')">Note</button> ' +
+        (l.status!=="booked" ? '<button class="btn-primary-sm" style="background:#0E6B3E" onclick="convertLeadToBooking(\''+l.id+'\')">Convert → Booking</button>' : '') + '</td></tr>';
   }).join("") : '<tr class="empty-row"><td colspan="8">No leads here yet.</td></tr>';
   renderLeadKpis();
 }
@@ -2428,6 +2528,14 @@ function setLeadStatus(id, status, onlyIfNew){
   requireAdmin(()=>window._firebase.db.collection("leads").doc(id).update(Object.assign({ status, updatedAtMs: Date.now(),
     history: firebase.firestore.FieldValue.arrayUnion({ at: Date.now(), status, by: (window._firebase.auth.currentUser||{}).email||"admin" }) }, extra))
     .then(()=>toast("Lead → "+(LEAD_STATUS_LABEL[status]||status))).catch(e=>toast("❌ "+e.message)));
+}
+function convertLeadToBooking(id){
+  const l = _leads.find(x=>x.id===id); if (!l) return;
+  if (!window.PZBookingMgr || typeof window.PZBookingMgr.openCreateFromLead !== "function") {
+    return toast("Open Bookings section first to initialize Booking Manager.");
+  }
+  showSection("bookings");
+  setTimeout(() => window.PZBookingMgr.openCreateFromLead(l), 60);
 }
 function addLeadNote(id){
   const l = _leads.find(x=>x.id===id); if (!l) return;
@@ -2514,7 +2622,8 @@ function _opsCard(b){
 // Rider payout = 90% of the job value, minus cash the rider already collected.
 function opsRecordPayout(id){
   const b = _ops.find(x=>x.id===id); if (!b) return;
-  const share = Math.round((Number(b.total)||0)*0.9), cash = Number(b.cashCollected)||0, already = Number(b.riderPaidAmount)||0;
+  const commPct = (window.PackZenPricing && window.PackZenPricing.config && Number.isFinite(Number(window.PackZenPricing.config.platformCommissionPercent))) ? Number(window.PackZenPricing.config.platformCommissionPercent) : 10;
+  const share = Math.round((Number(b.total)||0)*(1 - commPct/100)), cash = Number(b.cashCollected)||0, already = Number(b.riderPaidAmount)||0;
   const suggested = Math.max(0, share - cash - already);
   const v = prompt("Payout to "+(b.driverName||"rider")+" for "+(b.bookingRef||id)+"\nShare ₹"+share+" − cash held ₹"+cash+" − already paid ₹"+already+"\nAmount paid now (₹):", String(suggested));
   if (v===null) return; const amt = Math.round(Number(v)); if (!(amt>=0)) { toast("Enter a valid amount"); return; }
@@ -2752,6 +2861,9 @@ function resolveSupport(coll, id) {
 </script>
   <script src="admin-bills.js?v=2"></script>
   <script src="admin-services.js"></script>
+  <script src="admin-pricing.js?v=1"></script>
+  <script src="admin-partner-manager.js?v=1"></script>
+  <script src="admin-booking-manager.js?v=1"></script>
   <script src="admin-ecosystem.js?v=1"></script>
   <script src="admin-automation.js?v=1"></script>
   <script src="icon-init.js"></script>

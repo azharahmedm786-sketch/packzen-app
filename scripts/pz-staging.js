@@ -24,6 +24,7 @@
 "use strict";
 
 const path = require("path");
+const fs = require("fs");
 const { spawnSync } = require("child_process");
 const {
   APPROVED_STAGING_PROJECT,
@@ -393,6 +394,51 @@ function planStagingCommand(rawArgs, options = {}) {
 }
 
 /**
+ * Resolves a cross-platform Firebase CLI invocation with explicit arg arrays (shell: false).
+ * Avoids Windows Node >=20 EINVAL/ENOENT failures when spawning `npx` / `.cmd` shims directly.
+ */
+function resolveFirebaseRunner(sanitizedArgs, options = {}) {
+  const platform = options.platform || process.platform;
+  const execPath = options.execPath || process.execPath;
+  const env = options.env || process.env;
+  const existsFn = options.existsSync || fs.existsSync;
+  const repoRoot = options.repoRoot || path.resolve(__dirname, "..");
+
+  const firebaseCandidates = [
+    path.join(repoRoot, "node_modules", "firebase-tools", "lib", "bin", "firebase.js"),
+    env.APPDATA ? path.join(env.APPDATA, "npm", "node_modules", "firebase-tools", "lib", "bin", "firebase.js") : null,
+    path.join(path.dirname(path.dirname(execPath)), "lib", "node_modules", "firebase-tools", "lib", "bin", "firebase.js")
+  ].filter(Boolean);
+
+  for (const fbBin of firebaseCandidates) {
+    if (existsFn(fbBin)) {
+      return { command: execPath, args: [fbBin, ...sanitizedArgs], shell: false };
+    }
+  }
+
+  const npxCliCandidates = [
+    path.join(path.dirname(execPath), "node_modules", "npm", "bin", "npx-cli.js"),
+    path.join(path.dirname(path.dirname(execPath)), "lib", "node_modules", "npm", "bin", "npx-cli.js")
+  ];
+
+  for (const npxCli of npxCliCandidates) {
+    if (existsFn(npxCli)) {
+      return { command: execPath, args: [npxCli, "firebase", ...sanitizedArgs], shell: false };
+    }
+  }
+
+  if (platform === "win32") {
+    return {
+      command: env.ComSpec || "cmd.exe",
+      args: ["/d", "/s", "/c", "npx.cmd", "firebase", ...sanitizedArgs],
+      shell: false
+    };
+  }
+
+  return { command: "npx", args: ["firebase", ...sanitizedArgs], shell: false };
+}
+
+/**
  * Main execution dispatcher.
  */
 function executeWrapper(rawArgs = process.argv.slice(2), options = {}) {
@@ -435,16 +481,24 @@ function executeWrapper(rawArgs = process.argv.slice(2), options = {}) {
   }
 
   // Execute child process using safe argument array (shell: false)
-  const child = spawnSync("npx", ["firebase", ...plan.sanitizedArgs], {
+  const runner = resolveFirebaseRunner(plan.sanitizedArgs, options);
+  const spawnFn = options.spawnSync || spawnSync;
+  const child = spawnFn(runner.command, runner.args, {
     stdio: "inherit",
-    shell: false,
-    env: Object.assign({}, process.env, {
+    shell: runner.shell,
+    env: Object.assign({}, options.env || process.env, {
       GCLOUD_PROJECT: APPROVED_STAGING_PROJECT,
       FIREBASE_PROJECT: APPROVED_STAGING_PROJECT
     })
   });
 
-  return { status: child.status, executed: true, args: plan.sanitizedArgs };
+  if (child && (child.error || child.status === null)) {
+    const errMsg = child.error ? child.error.message : "Child process exited without exit code";
+    console.error(`❌ [STAGING WRAPPER SPAWN FAILED] ${errMsg}`);
+    return { status: 1, error: errMsg, executed: false, args: plan.sanitizedArgs };
+  }
+
+  return { status: child ? child.status : 1, executed: true, args: plan.sanitizedArgs };
 }
 
 // Module exports
@@ -456,10 +510,11 @@ module.exports = {
   assertNoProjectOverride,
   sanitizeUserArgs,
   planStagingCommand,
+  resolveFirebaseRunner,
   executeWrapper
 };
 
 if (require.main === module) {
   const res = executeWrapper(process.argv.slice(2));
-  process.exit(res.status || 0);
+  process.exit(typeof res.status === "number" ? res.status : 1);
 }

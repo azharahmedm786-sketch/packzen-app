@@ -25,6 +25,7 @@ const OTP_STATUSES = ["transit"];
 const OVERRIDE_FROM = ["confirmed", "assigned", "packing", "transit"];
 const MAX_ATTEMPTS = 5;
 const LOCK_MS = 15 * 60 * 1000;
+const OTP_TTL_MS = 72 * 60 * 60 * 1000;
 
 class OtpError extends Error {
   constructor(code, message, detail) { super(code); this.code = code; this.publicMessage = message; this.detail = detail || null; }
@@ -41,15 +42,18 @@ function safeEqual(a, b) {
 }
 function validBookingId(id) { return typeof id === "string" && /^[A-Za-z0-9_-]{6,128}$/.test(id); }
 
-/** Ensure a nonce exists for the booking; returns it (transactional, idempotent). */
+/** Ensure a valid, unexpired nonce exists for the booking; rotates if expired (transactional, idempotent). */
 async function ensureNonce(deps, bookingId) {
   const ref = deps.db.collection(SECRETS).doc(bookingId);
+  const now = deps.now();
   return deps.db.runTransaction(async (tx) => {
     const s = await tx.get(ref);
-    if (s.exists && s.data().nonce && !s.data().verifiedAt) return s.data().nonce;
     if (s.exists && s.data().verifiedAt) return s.data().nonce; // already used — still derivable for display
+    if (s.exists && s.data().nonce && (!s.data().createdAt || (now - Number(s.data().createdAt)) <= OTP_TTL_MS)) {
+      return s.data().nonce;
+    }
     const nonce = crypto.randomBytes(16).toString("hex");
-    tx.set(ref, { nonce, attempts: 0, lockedUntil: 0, createdAt: deps.now() });
+    tx.set(ref, { nonce, attempts: 0, lockedUntil: 0, createdAt: now });
     return nonce;
   });
 }
@@ -126,6 +130,9 @@ async function handleVerifyOtp(data, context, deps) {
   if (!/^\d{4}$/.test(otp)) throw new OtpError("invalid-argument", "Please enter the 4-digit code.");
   const isAdmin = await deps.isAdmin(context);
   const isDriver = await deps.isDriver(context);
+  if (deps.rateLimit && !(await deps.rateLimit("completionOtpVerify", `${uid}_${bookingId}`)).ok) {
+    throw new OtpError("resource-exhausted", "Too many verification attempts. Try again in a few minutes.");
+  }
   const db = deps.db;
   const bRef = db.collection(BOOKINGS).doc(bookingId);
   const sRef = db.collection(SECRETS).doc(bookingId);
@@ -145,6 +152,9 @@ async function handleVerifyOtp(data, context, deps) {
     const sSnap = await tx.get(sRef);
     if (!sSnap.exists || !sSnap.data().nonce) return { error: ["failed-precondition", "Ask the customer to open My Bookings (or tap “Send code to customer”) to get the code."] };
     const s = sSnap.data();
+    if (s.createdAt && (now - Number(s.createdAt)) > OTP_TTL_MS) {
+      return { error: ["failed-precondition", "Completion code expired. Tap “Send code to customer” to issue a new code."] };
+    }
     if ((s.lockedUntil || 0) > now) return { error: ["resource-exhausted", "Too many incorrect codes. Try again in 15 minutes."] };
     const expected = deriveOtp(deps.pepper, bookingId, s.nonce);
     if (!safeEqual(expected, otp)) {
@@ -153,24 +163,27 @@ async function handleVerifyOtp(data, context, deps) {
       tx.update(sRef, { attempts: lock ? 0 : attempts, lockedUntil: lock ? now + LOCK_MS : 0, lastFailedAt: now });
       return { error: lock ? ["resource-exhausted", "Too many incorrect codes. Try again in 15 minutes."] : ["invalid-argument", "Incorrect code. " + (MAX_ATTEMPTS - attempts) + " attempt(s) left."] };
     }
-    tx.update(sRef, { verifiedAt: now, attempts: 0, lockedUntil: 0 });
-    tx.update(bRef, { status: "delivered", deliveredAt: deps.serverTimestamp(), completionVerifiedAt: deps.serverTimestamp(),
-                      completionMethod: "otp", completionVerifiedBy: isAdmin && b.driverUid !== uid ? "admin" : "driver",
-                      reviewRequestPending: true }); // picked up by review-request.js (Phase 2F)
-
-    // PackZen 3.0: Enqueue booking.completed event atomically
+    // PackZen 3.0: Enqueue booking.completed event BEFORE writes (Firestore read-before-write rule)
     try {
       const producers = require("./automation-producers");
       await producers.emitBookingCompletedTx(tx, db, bookingId, b, { method: "otp" }, now);
     } catch (err) {}
 
-    return { ok: true };
+    tx.update(sRef, { verifiedAt: now, attempts: 0, lockedUntil: 0 });
+    tx.update(bRef, { status: "delivered", deliveredAt: deps.serverTimestamp(), completionVerifiedAt: deps.serverTimestamp(),
+                      completionMethod: "otp", completionVerifiedBy: isAdmin && b.driverUid !== uid ? "admin" : "driver",
+                      reviewRequestPending: true }); // picked up by review-request.js (Phase 2F)
+    if (typeof bRef.collection === "function") {
+      tx.set(bRef.collection("events").doc(`otp_${now}`), { type: "otp_verified", by: uid, byRole: isAdmin && b.driverUid !== uid ? "admin" : "driver", at: now });
+    }
+
+    return { ok: true, byRole: isAdmin && b.driverUid !== uid ? "admin" : "driver" };
   });
   if (result.error) {
-    (deps.logger || console).warn("completion_otp_rejected", { bookingId, code: result.error[0] });
+    (deps.logger || console).warn("completion_otp_rejected", { bookingId, by: uid, code: result.error[0] });
     throw new OtpError(result.error[0], result.error[1]);
   }
-  (deps.logger || console).info("completion_otp_verified", { bookingId, already: !!result.already });
+  (deps.logger || console).info("completion_otp_verified", { bookingId, by: uid, byRole: result.byRole || null, already: !!result.already });
   return { ok: true, status: "delivered", already: !!result.already };
 }
 
@@ -195,14 +208,14 @@ async function handleAdminOverride(data, context, deps) {
     const b = snap.data();
     if (b.status === "delivered") return { already: true };
     if (!OVERRIDE_FROM.includes(b.status)) return { error: ["failed-precondition", "Only an active booking can be completed."] };
-    tx.update(bRef, { status: "delivered", deliveredAt: deps.serverTimestamp(), completionMethod: "admin_override",
-                      completionOverride: { by: uid, reason, at: deps.now(), fromStatus: b.status } });
-
-    // PackZen 3.0: Enqueue booking.completed event atomically on emergency completion
+    // PackZen 3.0: Enqueue booking.completed event BEFORE writes (Firestore read-before-write rule)
     try {
       const producers = require("./automation-producers");
       await producers.emitBookingCompletedTx(tx, deps.db, bookingId, b, { method: "admin_override", reason, by: uid }, deps.now());
     } catch (err) {}
+
+    tx.update(bRef, { status: "delivered", deliveredAt: deps.serverTimestamp(), completionMethod: "admin_override",
+                      completionOverride: { by: uid, reason, at: deps.now(), fromStatus: b.status } });
 
     return { ok: true };
   });
@@ -223,4 +236,4 @@ function callable(handler, depsFactory, toHttpsError) {
   };
 }
 
-module.exports = { handleGetOtp, handleSendOtp, handleVerifyOtp, handleAdminOverride, sendOtpEmail, sendReceiverOtpSms, sendCompletionOtpSms, OTP_SMS_TEXT, callable, deriveOtp, OtpError, OTP_STATUSES, MAX_ATTEMPTS };
+module.exports = { handleGetOtp, handleSendOtp, handleVerifyOtp, handleAdminOverride, sendOtpEmail, sendReceiverOtpSms, sendCompletionOtpSms, OTP_SMS_TEXT, callable, deriveOtp, OtpError, OTP_STATUSES, MAX_ATTEMPTS, OTP_TTL_MS };

@@ -152,7 +152,7 @@
     storage: { pricePerDay: 250 },
 
     discounts: { maxPromoFraction: 0.30 },
-payment: { advancePercent: 10, fullPaymentDiscount: 200 }
+payment: { advancePercent: 15, fullPaymentDiscount: 200 }
   });
 
   /* ── HELPERS ── */
@@ -399,6 +399,7 @@ const advanceAmount = toRupees(grandTotal * (PRICING_CONFIG.payment.advancePerce
         },
      paymentOptions: {
   grandTotal,
+  advancePercent: PRICING_CONFIG.payment.advancePercent,
   advanceAmount,
   fullOnlineAmount,
   atDropAmount: grandTotal - advanceAmount   // balance owed only if Advance was already paid online

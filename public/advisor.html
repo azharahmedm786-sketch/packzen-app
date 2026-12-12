@@ -1039,7 +1039,7 @@ function buildShell() {
       <div class="chart-row">
         <div class="chart-card">
           <div class="chart-title">Monthly Bookings & Revenue</div>
-          <div class="chart-sub">2026 — live from Firestore</div>
+          <div class="chart-sub">${new Date().getFullYear()} — live from Firestore</div>
           <canvas id="overviewChart" height="160"></canvas>
         </div>
         <div class="chart-card">
@@ -1200,7 +1200,7 @@ function buildShell() {
 <div class="nb-toggle-row"><span>🔩 Assembly</span><label class="nb-switch"><input type="checkbox" id="nbAssembly" onchange="nbCalc()"><span class="sldr"></span></label></div>
 <div class="nb-toggle-row"><span>🏬 Storage needed</span><label class="nb-switch"><input type="checkbox" id="nbStorage" onchange="nbCalc()"><span class="sldr"></span></label></div>
 <div class="nb-field" style="margin-top:8px"><label>Storage Duration (days)</label><input id="nbStorageDays" type="number" min="0" max="90" value="0" onchange="nbCalc()"></div>
-<div class="nb-toggle-row"><span>🛡️ Insurance (included on every move)</span><label class="nb-switch"><input type="checkbox" id="nbInsurance" checked disabled><span class="sldr"></span></label></div>
+<div class="nb-toggle-row"><span>🛡️ Verified PackZen Crew &amp; Sealed Handling</span><label class="nb-switch"><input type="checkbox" id="nbInsurance" checked disabled><span class="sldr"></span></label></div>
           </div>
 
           <div class="nb-card">
@@ -1742,7 +1742,7 @@ function renderRevenue() {
       if (!booksPerMo[i] && !revPerMo[i]) return "";
       const pct = ((revPerMo[i] / total) * 100).toFixed(1);
       return `<tr>
-        <td style="font-weight:600">${m} 2026</td>
+        <td style="font-weight:600">${m} ${new Date().getFullYear()}</td>
         <td class="amount">${booksPerMo[i]}</td>
         <td>
           <div class="rev-bar">
@@ -1850,7 +1850,7 @@ function exportRevenueCSV() {
   allBookings.forEach(b => { const d=b.createdAt?.toDate?.(); if(!d) return; booksM[d.getMonth()]++; revM[d.getMonth()]+=b.total||0; });
   const total = revM.reduce((a,b)=>a+b,0);
   const rows  = [["Month","Bookings","Revenue","Avg Value","% of Total"]];
-  months.forEach((m,i) => { if(!booksM[i]) return; rows.push([`${m} 2026`, booksM[i], revM[i], booksM[i]?Math.round(revM[i]/booksM[i]):0, total?((revM[i]/total)*100).toFixed(1)+"%":"0%"]); });
+  months.forEach((m,i) => { if(!booksM[i]) return; rows.push([`${m} ${new Date().getFullYear()}`, booksM[i], revM[i], booksM[i]?Math.round(revM[i]/booksM[i]):0, total?((revM[i]/total)*100).toFixed(1)+"%":"0%"]); });
   downloadCSV(rows, "PackZen-Revenue");
 }
 
@@ -1958,5 +1958,6 @@ function toast(msg, dur=3000) {
   setTimeout(wrapTables, 1500);
 })();
 </script>
+<script src="/pz-pricing-sync.js?v=1" defer></script>
 </body>
 </html>

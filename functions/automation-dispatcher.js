@@ -18,6 +18,8 @@ const emailTemplates = require("./email-templates");
 const channelWhatsApp = require("./channel-whatsapp");
 const channelWebhook = require("./channel-webhook");
 
+const { esc, money, renderShell, TEMPLATES: SHARED_EMAIL_TEMPLATES } = emailTemplates;
+
 const EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
 
 /**
@@ -33,25 +35,8 @@ function validateEmail(email) {
 }
 
 /**
- * Safe HTML escaping helper
- */
-function esc(str) {
-  if (str === null || str === undefined) return "";
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-}
-
-function money(amount) {
-  const num = Number(amount) || 0;
-  return "₹" + num.toLocaleString("en-IN");
-}
-
-/**
- * Transactional email templates for the 5 core Phase 2A events
+ * Unified transactional email templates for outbox events, reusing email-templates.js
+ * shared shell (logo, branding, centralized support@packzenblr.in footer, and XSS escaping).
  */
 const TRANSACTIONAL_TEMPLATES = {
   // 1. New Booking Acknowledgement
@@ -60,192 +45,105 @@ const TRANSACTIONAL_TEMPLATES = {
     const isPayLater = p.paymentType === "pay_later";
     const totalFormatted = money(p.total);
 
-    const subject = `Booking Received — ${bookingRef} | PackZen`;
-    const html = `<!DOCTYPE html>
-<html>
-<body style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f7ff;margin:0;padding:24px;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.06);">
-    <div style="background:#ea580c;padding:24px;text-align:center;color:#ffffff;">
-      <h2 style="margin:0;font-size:22px;">📦 Booking Received</h2>
-      <p style="margin:6px 0 0;font-size:14px;opacity:0.9;">Booking Ref: <strong>${esc(bookingRef)}</strong></p>
-    </div>
-    <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
-      <p>Hi ${esc(p.customerName || "Customer")},</p>
-      <p>Thank you for choosing PackZen. We have received your booking details for <strong>${esc(p.date || "your scheduled date")}</strong>.</p>
-      <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border-radius:8px;font-size:13px;">
-        <tr><td style="padding:10px 14px;color:#64748b;">Pickup:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.pickup || "Pending")}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Drop:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.drop || "Pending")}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Total Amount:</td><td style="padding:10px 14px;font-weight:700;color:#ea580c;">${totalFormatted}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Payment Mode:</td><td style="padding:10px 14px;font-weight:600;">${isPayLater ? "Pay Later (On Delivery)" : "Online Advance"}</td></tr>
-      </table>
-      <p>Our team will assign your driver and crew shortly. If you need any assistance, reach us anytime at <strong>+91 99450 95453</strong>.</p>
-    </div>
-  </div>
-</body>
-</html>`;
-    return { subject, html };
+    return {
+      subject: `Booking Received — ${bookingRef} | PackZen`,
+      html: renderShell({
+        headerEmoji: "📦",
+        headerTitle: "Booking Received",
+        headerSubtitle: `Booking Ref: ${bookingRef}`,
+        bodyHtml: `<p>Hi ${esc(p.customerName || "Customer")},</p>
+          <p>Thank you for choosing PackZen. We have received your booking details for <strong>${esc(p.date || "your scheduled date")}</strong>.</p>
+          <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border-radius:8px;font-size:13px;">
+            <tr><td style="padding:10px 14px;color:#64748b;">Pickup:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.pickup || "Pending")}</td></tr>
+            <tr><td style="padding:10px 14px;color:#64748b;">Drop:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.drop || "Pending")}</td></tr>
+            <tr><td style="padding:10px 14px;color:#64748b;">Total Amount:</td><td style="padding:10px 14px;font-weight:700;color:#ea580c;">${totalFormatted}</td></tr>
+            <tr><td style="padding:10px 14px;color:#64748b;">Payment Mode:</td><td style="padding:10px 14px;font-weight:600;">${isPayLater ? "Pay Later (On Delivery)" : "Online Advance"}</td></tr>
+          </table>
+          <p>Our team will assign your driver and crew shortly. If you need any assistance, reach us anytime at <strong>+91 99450 95453</strong>.</p>`,
+        ctaLabel: "Track My Booking",
+        ctaUrl: "https://packzenblr.in"
+      })
+    };
   },
 
-  // 1b. Booking Confirmed
-  "booking.confirmed": (p) => {
-    const bookingRef = p.bookingRef || p.bookingId;
-    const paidFormatted = money(p.paidAmount || p.total);
-    const balanceFormatted = money(p.balanceDue || 0);
+  // 1b. Booking Confirmed (delegated to shared email-templates.js)
+  "booking.confirmed": (p) => SHARED_EMAIL_TEMPLATES.booking_confirmed({
+    bookingRef: p.bookingRef || p.bookingId,
+    customerName: p.customerName || "Customer",
+    pickup: p.pickup,
+    drop: p.drop,
+    date: p.date || "Scheduled date",
+    total: p.paidAmount || p.total || 0,
+    paymentStatus: p.balanceDue > 0 ? `Advance Paid (Balance due: ${money(p.balanceDue)})` : "Paid"
+  }),
 
-    const subject = `Booking Confirmed — ${bookingRef} | PackZen`;
-    const html = `<!DOCTYPE html>
-<html>
-<body style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f7ff;margin:0;padding:24px;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.06);">
-    <div style="background:#ea580c;padding:24px;text-align:center;color:#ffffff;">
-      <h2 style="margin:0;font-size:22px;">✅ Booking Confirmed</h2>
-      <p style="margin:6px 0 0;font-size:14px;opacity:0.9;">Booking Ref: <strong>${esc(bookingRef)}</strong></p>
-    </div>
-    <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
-      <p>Hi ${esc(p.customerName || "Customer")},</p>
-      <p>Your move is confirmed with PackZen for <strong>${esc(p.date || "your scheduled date")}</strong>. Your advance payment of <strong>${paidFormatted}</strong> has been received.</p>
-      <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border-radius:8px;font-size:13px;">
-        <tr><td style="padding:10px 14px;color:#64748b;">Amount Paid:</td><td style="padding:10px 14px;font-weight:700;color:#16a34a;">${paidFormatted}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Balance Due on Delivery:</td><td style="padding:10px 14px;font-weight:600;">${balanceFormatted}</td></tr>
-      </table>
-      <p>Thank you for choosing PackZen Packers & Movers. We look forward to serving you!</p>
-    </div>
-  </div>
-</body>
-</html>`;
-    return { subject, html };
-  },
+  // 2. Payment Confirmation (delegated to shared email-templates.js)
+  "payment.received": (p) => SHARED_EMAIL_TEMPLATES.payment_successful({
+    bookingRef: p.bookingRef || p.paymentId || "Payment",
+    customerName: p.customerName || "Customer",
+    total: p.amount || p.paidAmount || p.total || 0,
+    paymentStatus: p.method || "Online (Razorpay)"
+  }),
 
-  // 2. Payment Confirmation
-  "payment.received": (p) => {
-    const amountFormatted = money(p.amount);
-    const subject = `Payment Received — ${amountFormatted} | PackZen`;
-    const html = `<!DOCTYPE html>
-<html>
-<body style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f7ff;margin:0;padding:24px;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.06);">
-    <div style="background:#16a34a;padding:24px;text-align:center;color:#ffffff;">
-      <h2 style="margin:0;font-size:22px;">💳 Payment Successful</h2>
-      <p style="margin:6px 0 0;font-size:14px;opacity:0.9;">Receipt for Transaction: <strong>${esc(p.paymentId)}</strong></p>
-    </div>
-    <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
-      <p>Hi ${esc(p.customerName || "Customer")},</p>
-      <p>We have successfully received your payment of <strong>${amountFormatted}</strong>${p.bookingRef ? ` for booking <strong>${esc(p.bookingRef)}</strong>` : ""}.</p>
-      <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border-radius:8px;font-size:13px;">
-        <tr><td style="padding:10px 14px;color:#64748b;">Amount:</td><td style="padding:10px 14px;font-weight:700;color:#16a34a;">${amountFormatted}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Payment Method:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.method || "Online")}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Transaction ID:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.paymentId)}</td></tr>
-      </table>
-      <p>Thank you for choosing PackZen! If you need a GST invoice or receipt copy, contact support@packzenblr.in.</p>
-    </div>
-  </div>
-</body>
-</html>`;
-    return { subject, html };
-  },
+  // 3. Booking Assignment Notification (delegated to shared email-templates.js)
+  "booking.assigned": (p) => SHARED_EMAIL_TEMPLATES.driver_assigned({
+    bookingRef: p.bookingRef || p.bookingId,
+    customerName: p.customerName || "Customer",
+    driverName: p.driverName || "PackZen Driver",
+    driverPhone: p.driverPhone || "",
+    pickup: p.pickup,
+    drop: p.drop,
+    date: p.date
+  }),
 
-  // 3. Booking Assignment Notification
-  "booking.assigned": (p) => {
-    const bookingRef = p.bookingRef || p.bookingId;
-    const subject = `Driver Assigned — ${bookingRef} | PackZen`;
-    const html = `<!DOCTYPE html>
-<html>
-<body style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f7ff;margin:0;padding:24px;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.06);">
-    <div style="background:#ea580c;padding:24px;text-align:center;color:#ffffff;">
-      <h2 style="margin:0;font-size:22px;">🚛 Moving Team Assigned</h2>
-      <p style="margin:6px 0 0;font-size:14px;opacity:0.9;">Booking Ref: <strong>${esc(bookingRef)}</strong></p>
-    </div>
-    <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
-      <p>Hi ${esc(p.customerName || "Customer")},</p>
-      <p>Your PackZen moving team has been assigned for your move on <strong>${esc(p.date || "your scheduled date")}</strong>.</p>
-      <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border-radius:8px;font-size:13px;">
-        <tr><td style="padding:10px 14px;color:#64748b;">Assigned Driver:</td><td style="padding:10px 14px;font-weight:700;">${esc(p.driverName || "PackZen Driver")}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Driver Phone:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.driverPhone || "Will contact on arrival")}</td></tr>
-        ${p.vehicleNumber ? `<tr><td style="padding:10px 14px;color:#64748b;">Vehicle:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.vehicleNumber)}</td></tr>` : ""}
-      </table>
-      <p>Your PackZen driver will call you prior to arriving at your pickup location.</p>
-    </div>
-  </div>
-</body>
-</html>`;
-    return { subject, html };
-  },
-
-  // 4. Booking Completion Notification
-  "booking.completed": (p) => {
-    const bookingRef = p.bookingRef || p.bookingId;
-    const subject = `Move Completed — ${bookingRef} | PackZen`;
-    const html = `<!DOCTYPE html>
-<html>
-<body style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f7ff;margin:0;padding:24px;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.06);">
-    <div style="background:#16a34a;padding:24px;text-align:center;color:#ffffff;">
-      <h2 style="margin:0;font-size:22px;">🎉 Move Completed Successfully</h2>
-      <p style="margin:6px 0 0;font-size:14px;opacity:0.9;">Booking Ref: <strong>${esc(bookingRef)}</strong></p>
-    </div>
-    <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
-      <p>Hi ${esc(p.customerName || "Customer")},</p>
-      <p>Your move has been completed! We hope our team took great care of your belongings.</p>
-      <p>If you have any feedback or questions, please don't hesitate to reach out to us at <strong>support@packzenblr.in</strong> or call <strong>+91 99450 95453</strong>.</p>
-      <p>Thank you for choosing PackZen!</p>
-    </div>
-  </div>
-</body>
-</html>`;
-    return { subject, html };
-  },
+  // 4. Booking Completion Notification (delegated to shared email-templates.js)
+  "booking.completed": (p) => SHARED_EMAIL_TEMPLATES.booking_completed({
+    bookingRef: p.bookingRef || p.bookingId,
+    customerName: p.customerName || "Customer",
+    pickup: p.pickup,
+    drop: p.drop,
+    date: p.date,
+    total: p.total
+  }),
 
   // 5. Lead Enquiry Acknowledgement
   "lead.created": (p) => {
     const service = p.serviceLabel || p.service || "Moving & Packing";
-    const subject = `We've Received Your Enquiry — ${service} | PackZen`;
-    const html = `<!DOCTYPE html>
-<html>
-<body style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f7ff;margin:0;padding:24px;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.06);">
-    <div style="background:#ea580c;padding:24px;text-align:center;color:#ffffff;">
-      <h2 style="margin:0;font-size:22px;">📋 Enquiry Received</h2>
-      <p style="margin:6px 0 0;font-size:14px;opacity:0.9;">PackZen Packers & Movers — Bengaluru</p>
-    </div>
-    <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
-      <p>Hi ${esc(p.name || p.customerName || "Customer")},</p>
-      <p>Thank you for reaching out to PackZen. We have received your request regarding <strong>${esc(service)}</strong>${p.area ? ` in <strong>${esc(p.area)}</strong>` : ""}.</p>
-      <p>One of our service specialists is reviewing your requirements and will contact you shortly with an all-inclusive, fixed-price quotation.</p>
-      <p>Need immediate assistance? You can call us directly at <strong>+91 99450 95453</strong>.</p>
-    </div>
-  </div>
-</body>
-</html>`;
-    return { subject, html };
+    return {
+      subject: `We've Received Your Enquiry — ${service} | PackZen`,
+      html: renderShell({
+        headerEmoji: "📋",
+        headerTitle: "Enquiry Received",
+        headerSubtitle: "PackZen Packers & Movers — Bengaluru",
+        bodyHtml: `<p>Hi ${esc(p.name || p.customerName || "Customer")},</p>
+          <p>Thank you for reaching out to PackZen. We have received your request regarding <strong>${esc(service)}</strong>${p.area ? ` in <strong>${esc(p.area)}</strong>` : ""}.</p>
+          <p>One of our service specialists is reviewing your requirements and will contact you shortly with an all-inclusive, fixed-price quotation.</p>
+          <p>Need immediate assistance? You can call us directly at <strong>+91 99450 95453</strong>.</p>`
+      })
+    };
   },
 
   // 6. Lead Qualified / Quotation Sent
   "lead.qualified": (p) => {
     const totalFormatted = money(p.total);
     const service = p.serviceLabel || "Moving Quotation";
-    const subject = `Your Quotation — ${totalFormatted} | PackZen`;
-    const html = `<!DOCTYPE html>
-<html>
-<body style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f7ff;margin:0;padding:24px;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.06);">
-    <div style="background:#ea580c;padding:24px;text-align:center;color:#ffffff;">
-      <h2 style="margin:0;font-size:22px;">📜 Your PackZen Quote</h2>
-      <p style="margin:6px 0 0;font-size:14px;opacity:0.9;">${esc(service)}</p>
-    </div>
-    <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
-      <p>Hi ${esc(p.customerName || "Customer")},</p>
-      <p>We've prepared your fixed-price, all-inclusive quote for your move.</p>
-      <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border-radius:8px;font-size:13px;">
-        <tr><td style="padding:10px 14px;color:#64748b;">Total Amount:</td><td style="padding:10px 14px;font-weight:700;color:#ea580c;">${totalFormatted}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Pricing:</td><td style="padding:10px 14px;font-weight:600;">Fixed & All-Inclusive</td></tr>
-      </table>
-      <p>To view your quote breakdown and confirm your booking, visit our website or contact us at <strong>+91 99450 95453</strong>.</p>
-    </div>
-  </div>
-</body>
-</html>`;
-    return { subject, html };
+    return {
+      subject: `Your Quotation — ${totalFormatted} | PackZen`,
+      html: renderShell({
+        headerEmoji: "📜",
+        headerTitle: "Your PackZen Quote",
+        headerSubtitle: service,
+        bodyHtml: `<p>Hi ${esc(p.customerName || "Customer")},</p>
+          <p>We've prepared your fixed-price, all-inclusive quote for your move.</p>
+          <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border-radius:8px;font-size:13px;">
+            <tr><td style="padding:10px 14px;color:#64748b;">Total Amount:</td><td style="padding:10px 14px;font-weight:700;color:#ea580c;">${totalFormatted}</td></tr>
+            <tr><td style="padding:10px 14px;color:#64748b;">Pricing:</td><td style="padding:10px 14px;font-weight:600;">Fixed & All-Inclusive</td></tr>
+          </table>
+          <p>To view your quote breakdown and confirm your booking, visit our website or contact us at <strong>+91 99450 95453</strong>.</p>`,
+        ctaLabel: "Confirm Booking",
+        ctaUrl: "https://packzenblr.in"
+      })
+    };
   },
 
   // 7. Digital Project Created / Agreement Kick-Off
@@ -253,138 +151,101 @@ const TRANSACTIONAL_TEMPLATES = {
     const totalFormatted = money(p.totalAmount || p.amount || 0);
     const advanceFormatted = money(p.advancePaid || 0);
     const balanceFormatted = money(p.balanceDue || 0);
-    const subject = `Project Kick-Off: ${esc(p.businessName || "Your Website")} (${esc(p.projectId)}) | PackZen Digital`;
-    const html = `<!DOCTYPE html>
-<html>
-<body style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f7ff;margin:0;padding:24px;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.06);">
-    <div style="background:#0284c7;padding:24px;text-align:center;color:#ffffff;">
-      <h2 style="margin:0;font-size:22px;">💻 Project Initialized</h2>
-      <p style="margin:6px 0 0;font-size:14px;opacity:0.9;">Project ID: <strong>${esc(p.projectId)}</strong></p>
-    </div>
-    <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
-      <p>Hi ${esc(p.clientName || p.customerName || "Client")},</p>
-      <p>Welcome to PackZen Digital Solutions! Your project scope and milestone agreement for <strong>${esc(p.businessName || "Your Business")}</strong> have been initialized.</p>
-      <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border-radius:8px;font-size:13px;">
-        <tr><td style="padding:10px 14px;color:#64748b;">Business Name:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.businessName || "—")}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Total Contract:</td><td style="padding:10px 14px;font-weight:700;color:#0284c7;">${totalFormatted}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Advance Received:</td><td style="padding:10px 14px;font-weight:600;color:#16a34a;">${advanceFormatted}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Balance Due on Launch:</td><td style="padding:10px 14px;font-weight:600;">${balanceFormatted}</td></tr>
-      </table>
-      <p>Our engineering team has commenced discovery and wireframing. You can track progress or reach your lead developer anytime at <strong>support@packzenblr.in</strong>.</p>
-    </div>
-  </div>
-</body>
-</html>`;
-    return { subject, html };
+    return {
+      subject: `Project Kick-Off: ${esc(p.businessName || "Your Website")} (${esc(p.projectId)}) | PackZen Digital`,
+      html: renderShell({
+        headerEmoji: "💻",
+        headerTitle: "Project Initialized",
+        headerSubtitle: `Project ID: ${p.projectId || ""}`,
+        bodyHtml: `<p>Hi ${esc(p.clientName || p.customerName || "Client")},</p>
+          <p>Welcome to PackZen Digital Solutions! Your project scope and milestone agreement for <strong>${esc(p.businessName || "Your Business")}</strong> have been initialized.</p>
+          <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border-radius:8px;font-size:13px;">
+            <tr><td style="padding:10px 14px;color:#64748b;">Business Name:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.businessName || "—")}</td></tr>
+            <tr><td style="padding:10px 14px;color:#64748b;">Total Contract:</td><td style="padding:10px 14px;font-weight:700;color:#0284c7;">${totalFormatted}</td></tr>
+            <tr><td style="padding:10px 14px;color:#64748b;">Advance Received:</td><td style="padding:10px 14px;font-weight:600;color:#16a34a;">${advanceFormatted}</td></tr>
+            <tr><td style="padding:10px 14px;color:#64748b;">Balance Due on Launch:</td><td style="padding:10px 14px;font-weight:600;">${balanceFormatted}</td></tr>
+          </table>
+          <p>Our engineering team has commenced discovery and wireframing. You can track progress or reach your lead developer anytime at <strong>support@packzenblr.in</strong>.</p>`,
+        ctaLabel: "PackZen Digital",
+        ctaUrl: "https://packzenblr.in/digital/"
+      })
+    };
   },
 
   // 8. Digital Project Milestone Updated / Deliverable Sign-Off
   "project.milestone_updated": (p) => {
     const statusLabel = p.status === "completed" ? "Completed & Approved ✅" : (p.status === "in_progress" ? "In Progress ⏳" : "Pending ⚪");
-    const subject = `Milestone Update: ${esc(p.milestoneName || "Milestone")} — ${esc(p.businessName || "Project")} | PackZen Digital`;
-    const html = `<!DOCTYPE html>
-<html>
-<body style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f7ff;margin:0;padding:24px;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.06);">
-    <div style="background:#0284c7;padding:24px;text-align:center;color:#ffffff;">
-      <h2 style="margin:0;font-size:22px;">🚀 Milestone Update</h2>
-      <p style="margin:6px 0 0;font-size:14px;opacity:0.9;">Project: <strong>${esc(p.businessName || p.projectId)}</strong></p>
-    </div>
-    <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
-      <p>Hi ${esc(p.clientName || p.customerName || "Client")},</p>
-      <p>There is a progress update on your digital project milestone:</p>
-      <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border-radius:8px;font-size:13px;">
-        <tr><td style="padding:10px 14px;color:#64748b;">Milestone:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.milestoneName || "Milestone")}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Current Status:</td><td style="padding:10px 14px;font-weight:700;color:${p.status === 'completed' ? '#16a34a' : '#0284c7'};">${statusLabel}</td></tr>
-        ${p.projectId ? `<tr><td style="padding:10px 14px;color:#64748b;">Project ID:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.projectId)}</td></tr>` : ""}
-      </table>
-      <p>To review preview links or staging builds, please check your client dashboard or contact your project lead.</p>
-    </div>
-  </div>
-</body>
-</html>`;
-    return { subject, html };
+    return {
+      subject: `Milestone Update: ${esc(p.milestoneName || "Milestone")} — ${esc(p.businessName || "Project")} | PackZen Digital`,
+      html: renderShell({
+        headerEmoji: "🚀",
+        headerTitle: "Milestone Update",
+        headerSubtitle: `Project: ${p.businessName || p.projectId || ""}`,
+        bodyHtml: `<p>Hi ${esc(p.clientName || p.customerName || "Client")},</p>
+          <p>There is a progress update on your digital project milestone:</p>
+          <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border-radius:8px;font-size:13px;">
+            <tr><td style="padding:10px 14px;color:#64748b;">Milestone:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.milestoneName || "Milestone")}</td></tr>
+            <tr><td style="padding:10px 14px;color:#64748b;">Current Status:</td><td style="padding:10px 14px;font-weight:700;color:${p.status === 'completed' ? '#16a34a' : '#0284c7'};">${statusLabel}</td></tr>
+            ${p.projectId ? `<tr><td style="padding:10px 14px;color:#64748b;">Project ID:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.projectId)}</td></tr>` : ""}
+          </table>
+          <p>To review preview links or staging builds, please check your client dashboard or contact your project lead.</p>`,
+        ctaLabel: "Open Dashboard",
+        ctaUrl: "https://packzenblr.in"
+      })
+    };
   },
 
   // 9. Lead Assigned to Staff / Advisor
-  "lead.assigned": (p) => {
-    const subject = `Lead Assignment: ${esc(p.customerName || "Customer")} (${esc(p.division || "logistics")}) | PackZen Operations`;
-    const html = `<!DOCTYPE html>
-<html>
-<body style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f7ff;margin:0;padding:24px;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.06);">
-    <div style="background:#4f46e5;padding:24px;text-align:center;color:#ffffff;">
-      <h2 style="margin:0;font-size:22px;">👤 New Lead Assigned</h2>
-      <p style="margin:6px 0 0;font-size:14px;opacity:0.9;">Advisor: <strong>${esc(p.advisorName || "Assigned Advisor")}</strong></p>
-    </div>
-    <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
-      <p>A new lead has been routed to your queue for prompt follow-up.</p>
-      <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border-radius:8px;font-size:13px;">
-        <tr><td style="padding:10px 14px;color:#64748b;">Customer:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.customerName || "Customer")}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Division:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.division || "logistics")}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Service:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.service || "Inquiry")}</td></tr>
-      </table>
-      <p>Target first contact response SLA is <strong>15 minutes</strong>. Access the lead in your advisor console.</p>
-    </div>
-  </div>
-</body>
-</html>`;
-    return { subject, html };
-  },
+  "lead.assigned": (p) => ({
+    subject: `Lead Assignment: ${esc(p.customerName || "Customer")} (${esc(p.division || "logistics")}) | PackZen Operations`,
+    html: renderShell({
+      headerEmoji: "👤",
+      headerTitle: "New Lead Assigned",
+      headerSubtitle: `Advisor: ${p.advisorName || "Assigned Advisor"}`,
+      bodyHtml: `<p>A new lead has been routed to your queue for prompt follow-up.</p>
+        <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border-radius:8px;font-size:13px;">
+          <tr><td style="padding:10px 14px;color:#64748b;">Customer:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.customerName || "Customer")}</td></tr>
+          <tr><td style="padding:10px 14px;color:#64748b;">Division:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.division || "logistics")}</td></tr>
+          <tr><td style="padding:10px 14px;color:#64748b;">Service:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.service || "Inquiry")}</td></tr>
+        </table>
+        <p>Target first contact response SLA is <strong>15 minutes</strong>. Access the lead in your advisor console.</p>`
+    })
+  }),
 
   // 10. Operational SLA Breach Warning
-  "lead.sla_breach": (p) => {
-    const subject = `⚠️ URGENT: Uncontacted Lead SLA Breach (${esc(p.leadId)}) | PackZen Operations`;
-    const html = `<!DOCTYPE html>
-<html>
-<body style="font-family:'Segoe UI',Arial,sans-serif;background:#fff1f2;margin:0;padding:24px;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #fecdd3;box-shadow:0 2px 12px rgba(225,29,72,0.1);">
-    <div style="background:#e11d48;padding:24px;text-align:center;color:#ffffff;">
-      <h2 style="margin:0;font-size:22px;">⚠️ SLA Inactivity Breach</h2>
-      <p style="margin:6px 0 0;font-size:14px;opacity:0.9;">Elapsed: <strong>${esc(p.elapsedMinutes || 15)} mins uncontacted</strong></p>
-    </div>
-    <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
-      <p>An inbound inquiry has exceeded the 15-minute first-response SLA window without contact.</p>
-      <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#fff5f5;border-radius:8px;font-size:13px;">
-        <tr><td style="padding:10px 14px;color:#64748b;">Lead ID:</td><td style="padding:10px 14px;font-weight:700;">${esc(p.leadId)}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Customer:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.customerName || "Customer")}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Division:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.division || "logistics")}</td></tr>
-      </table>
-      <p>Immediate intervention requested in the Owner Command Center.</p>
-    </div>
-  </div>
-</body>
-</html>`;
-    return { subject, html };
-  },
+  "lead.sla_breach": (p) => ({
+    subject: `⚠️ URGENT: Uncontacted Lead SLA Breach (${esc(p.leadId)}) | PackZen Operations`,
+    html: renderShell({
+      headerEmoji: "⚠️",
+      headerTitle: "SLA Inactivity Breach",
+      headerSubtitle: `Elapsed: ${p.elapsedMinutes || 15} mins uncontacted`,
+      bodyHtml: `<p>An inbound inquiry has exceeded the 15-minute first-response SLA window without contact.</p>
+        <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#fff5f5;border-radius:8px;font-size:13px;">
+          <tr><td style="padding:10px 14px;color:#64748b;">Lead ID:</td><td style="padding:10px 14px;font-weight:700;">${esc(p.leadId)}</td></tr>
+          <tr><td style="padding:10px 14px;color:#64748b;">Customer:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.customerName || "Customer")}</td></tr>
+          <tr><td style="padding:10px 14px;color:#64748b;">Division:</td><td style="padding:10px 14px;font-weight:600;">${esc(p.division || "logistics")}</td></tr>
+        </table>
+        <p>Immediate intervention requested in the Owner Command Center.</p>`
+    })
+  }),
 
   // 11. Daily Business Summary Briefing
-  "daily.summary": (p) => {
-    const subject = `PackZen Daily Business Summary — ${esc(p.date || "Today")} | Executive Report`;
-    const html = `<!DOCTYPE html>
-<html>
-<body style="font-family:'Segoe UI',Arial,sans-serif;background:#f8fafc;margin:0;padding:24px;">
-  <div style="max-width:580px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.06);">
-    <div style="background:#0f172a;padding:24px;text-align:center;color:#ffffff;">
-      <h2 style="margin:0;font-size:22px;">📊 Daily Executive Briefing</h2>
-      <p style="margin:6px 0 0;font-size:14px;opacity:0.9;">PackZen 3.0 Operating System</p>
-    </div>
-    <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
-      <p>Executive daily recap of operational velocity and financial collections:</p>
-      <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border-radius:8px;font-size:13px;">
-        <tr><td style="padding:10px 14px;color:#64748b;">Total Inbound Leads:</td><td style="padding:10px 14px;font-weight:700;">${esc(p.totalLeads || 0)}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Active Jobs in Flight:</td><td style="padding:10px 14px;font-weight:700;">${esc(p.activeJobs || 0)}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Gross Collections:</td><td style="padding:10px 14px;font-weight:700;color:#16a34a;">${money(p.grossCollections || 0)}</td></tr>
-        <tr><td style="padding:10px 14px;color:#64748b;">Outstanding Receivables:</td><td style="padding:10px 14px;font-weight:700;color:#ea580c;">${money(p.outstandingReceivables || 0)}</td></tr>
-      </table>
-      <p>Log into the Command Center for live operational controls and partner allocations.</p>
-    </div>
-  </div>
-</body>
-</html>`;
-    return { subject, html };
-  }
+  "daily.summary": (p) => ({
+    subject: `PackZen Daily Business Summary — ${esc(p.date || "Today")} | Executive Report`,
+    html: renderShell({
+      headerEmoji: "📊",
+      headerTitle: "Daily Executive Briefing",
+      headerSubtitle: "PackZen Operating System",
+      bodyHtml: `<p>Executive daily recap of operational velocity and financial collections:</p>
+        <table style="width:100%;border-collapse:collapse;margin:16px 0;background:#f8fafc;border-radius:8px;font-size:13px;">
+          <tr><td style="padding:10px 14px;color:#64748b;">Total Inbound Leads:</td><td style="padding:10px 14px;font-weight:700;">${esc(p.totalLeads || 0)}</td></tr>
+          <tr><td style="padding:10px 14px;color:#64748b;">Active Jobs in Flight:</td><td style="padding:10px 14px;font-weight:700;">${esc(p.activeJobs || 0)}</td></tr>
+          <tr><td style="padding:10px 14px;color:#64748b;">Gross Collections:</td><td style="padding:10px 14px;font-weight:700;color:#16a34a;">${money(p.grossCollections || 0)}</td></tr>
+          <tr><td style="padding:10px 14px;color:#64748b;">Outstanding Receivables:</td><td style="padding:10px 14px;font-weight:700;color:#ea580c;">${money(p.outstandingReceivables || 0)}</td></tr>
+        </table>
+        <p>Log into the Command Center for live operational controls and partner allocations.</p>`
+    })
+  })
 };
 
 /**

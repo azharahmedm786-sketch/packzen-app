@@ -1,7 +1,11 @@
 /* PackZen — the customer's quote link: fixed price, what's included, book & pay. */
 (function () {
   "use strict";
-  var API = (window.PackZenEnv && window.PackZenEnv.getFunctionsBaseUrl()) || "https://asia-south1-packzen-e7539.cloudfunctions.net"; // packzenblr.in production endpoint
+  function _resolveApiBase() {
+    return (window.PackZenEnv && typeof window.PackZenEnv.getFunctionsBaseUrl === "function" && window.PackZenEnv.getFunctionsBaseUrl()) ||
+      (window.ENV && window.ENV.FUNCTIONS_BASE_URL) || null;
+  }
+  var API = _resolveApiBase();
   var box = document.getElementById("qBox"), Q = null, token = new URLSearchParams(location.search).get("t") || "";
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
   var inr = function (n) { return "₹" + Math.round(Number(n) || 0).toLocaleString("en-IN"); };
@@ -17,7 +21,7 @@
       '<p class="q-adv">' + esc(Q.sizeLabel) + ' move · ' + esc(Q.date) + (Q.timeSlot ? " · " + esc(Q.timeSlot) : "") + '</p>' +
       '<div class="q-total">' + inr(Q.total) + '</div><p class="q-adv">All-inclusive, fixed price' + (Q.discount > 0 ? " · includes " + inr(Q.discount) + (Q.discountKind === "weekday" ? " weekday saver" : " discount") : "") + '</p>' +
       '<div class="q-row"><span>From</span><span>' + esc(Q.pickup) + '</span></div><div class="q-row"><span>To</span><span>' + esc(Q.drop) + '</span></div>' +
-      '<div class="q-row"><span>Book now with</span><span><b>' + inr(Q.advance) + '</b> advance (10%)</span></div><div class="q-row"><span>Pay on moving day</span><span>' + inr(Q.total - Q.advance) + '</span></div>' +
+      '<div class="q-row"><span>Book now with</span><span><b>' + inr(Q.advance) + '</b> advance (' + (Number(Q.advancePercent) || 15) + '%)</span></div><div class="q-row"><span>Pay on moving day</span><span>' + inr(Q.total - Q.advance) + '</span></div>' +
       '<ul class="q-inc"><li>Loading &amp; unloading</li><li>Truck &amp; fuel</li><li>Floors as discussed</li><li>Damage cover up to ₹10,000</li>' + items.map(function (i) { return "<li>" + esc(i) + "</li>"; }).join("") + '</ul>' +
       (Q.expired ? '<p class="pc-error">This quote has expired. Call <a href="tel:9945095453">99450 95453</a> and we’ll refresh it.</p>' :
         '<button class="pc-btn q-cta" id="qBook">Book &amp; pay ' + inr(Q.advance) + ' advance</button><div id="qAuth"></div><p class="q-note">Full refund if you cancel before your moving day. Secure payment by Razorpay.</p>') +
@@ -35,8 +39,10 @@
     };
   }
   function post(path, body) {
+    var apiBase = API || _resolveApiBase();
+    if (!apiBase) return Promise.reject(new Error("Payment service is unavailable in this environment."));
     return window._firebase.auth.currentUser.getIdToken().then(function (t) {
-      return fetch(API + path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + t }, body: JSON.stringify(body) })
+      return fetch(apiBase + path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + t }, body: JSON.stringify(body) })
         .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); });
     });
   }
@@ -44,13 +50,20 @@
 
   function book() {
     if (!window._firebase.auth.currentUser) return signInUI();
+    var rzpValidation = (window.PackZenEnv && typeof window.PackZenEnv.validateRazorpayCheckout === "function")
+      ? window.PackZenEnv.validateRazorpayCheckout()
+      : { ok: !!(window.ENV && window.ENV.RAZORPAY_KEY), key: (window.ENV && window.ENV.RAZORPAY_KEY) || "", error: "Online payment is unavailable in this environment." };
+    if (!rzpValidation.ok || !rzpValidation.key) {
+      alert(rzpValidation.error || "Online payment is unavailable in this environment.");
+      return;
+    }
     var b = document.getElementById("qBook"); b.disabled = true; b.textContent = "Starting secure payment…";
     post("/createRazorpayOrder", { quoteInput: Q.quoteInput, paymentType: "advance", customerName: Q.customerName, phone: Q.phone, moveType: Q.sizeLabel + " (quote link)",
       pickup: Q.pickup, drop: Q.drop, date: Q.date, details: { timeSlot: Q.timeSlot || "", notes: "Booked from quote link" }, requestId: rid() })
       .then(function (r) {
         if (r.status !== 200 || !r.data.success) throw new Error(r.data.error || "Couldn't start the payment.");
         var o = r.data;
-        new Razorpay({ key: (window.ENV && window.ENV.RAZORPAY_KEY) || "", amount: o.amount, currency: o.currency, order_id: o.orderId, name: "PackZen Packers & Movers",
+        new Razorpay({ key: rzpValidation.key, amount: o.amount, currency: o.currency, order_id: o.orderId, name: "PackZen Packers & Movers",
           description: "Advance for your " + Q.sizeLabel + " move", prefill: { name: Q.customerName, contact: Q.phone }, theme: { color: "#1F9D5C" },
           handler: function (resp) {
             b.textContent = "Payment received — confirming…";

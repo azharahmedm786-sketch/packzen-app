@@ -9,11 +9,8 @@
 
 const outbox = require("./automation-outbox");
 
-/**
- * 1. lead.created — Fired when a new lead is saved in leads collection
- */
-async function emitLeadCreatedTx(tx, db, leadId, leadData, nowMs = Date.now(), options = {}) {
-  const event = outbox.createOutboxEvent({
+function buildLeadCreatedEvent(leadId, leadData, nowMs = Date.now(), options = {}) {
+  return outbox.createOutboxEvent({
     eventName: "lead.created",
     entityType: "lead",
     entityId: String(leadId),
@@ -31,11 +28,18 @@ async function emitLeadCreatedTx(tx, db, leadId, leadData, nowMs = Date.now(), o
       score: leadData.score || 0,
       tier: leadData.tier || "warm"
     },
-    metadata: { source: "leads.upsertLead", version: "3.0" },
+    metadata: { source: options.source || "leads.upsertLead", version: "3.0" },
     priority: leadData.tier === "hot" ? "urgent" : "normal",
     channel: options.channel || leadData.channel || "whatsapp",
     nowMs
   });
+}
+
+/**
+ * 1. lead.created — Fired when a new lead is saved in leads collection
+ */
+async function emitLeadCreatedTx(tx, db, leadId, leadData, nowMs = Date.now(), options = {}) {
+  const event = buildLeadCreatedEvent(leadId, leadData, nowMs, options);
   return outbox.enqueueOutboxTx(tx, db, event);
 }
 
@@ -66,11 +70,8 @@ async function emitLeadQualifiedTx(tx, db, leadId, quoteData, nowMs = Date.now()
   return outbox.enqueueOutboxTx(tx, db, event);
 }
 
-/**
- * 3. booking.created — Fired when a booking record is initialized
- */
-async function emitBookingCreatedTx(tx, db, bookingId, bookingData, nowMs = Date.now(), options = {}) {
-  const event = outbox.createOutboxEvent({
+function buildBookingCreatedEvent(bookingId, bookingData, nowMs = Date.now(), options = {}) {
+  return outbox.createOutboxEvent({
     eventName: "booking.created",
     entityType: "booking",
     entityId: String(bookingId),
@@ -87,23 +88,27 @@ async function emitBookingCreatedTx(tx, db, bookingId, bookingData, nowMs = Date
       total: Number(bookingData.total) || 0,
       paymentType: bookingData.paymentType || "pay_later"
     },
-    metadata: { source: "index.createBooking", version: "3.0" },
+    metadata: { source: options.source || "index.createBooking", version: "3.0" },
     priority: "normal",
     channel: options.channel || bookingData.channel || "whatsapp",
     nowMs
   });
-  return outbox.enqueueOutboxTx(tx, db, event);
 }
 
 /**
- * 4. booking.confirmed — Fired when online token payment or full payment is verified
+ * 3. booking.created — Fired when a booking record is initialized
  */
-async function emitBookingConfirmedTx(tx, db, bookingId, bookingData, paymentData = {}, nowMs = Date.now(), options = {}) {
-  const event = outbox.createOutboxEvent({
+async function emitBookingCreatedTx(tx, db, bookingId, bookingData, nowMs = Date.now(), options = {}) {
+  const event = buildBookingCreatedEvent(bookingId, bookingData, nowMs, options);
+  return outbox.enqueueOutboxTx(tx, db, event);
+}
+
+function buildBookingConfirmedEvent(bookingId, bookingData, paymentData = {}, nowMs = Date.now(), options = {}) {
+  return outbox.createOutboxEvent({
     eventName: "booking.confirmed",
     entityType: "booking",
     entityId: String(bookingId),
-    division: bookingData.division || "logistics",
+    division: bookingData.division || (bookingData.bookingType === "service" ? "home_services" : "logistics"),
     payload: {
       bookingId: String(bookingId),
       bookingRef: bookingData.bookingRef || bookingId,
@@ -119,19 +124,23 @@ async function emitBookingConfirmedTx(tx, db, bookingId, bookingData, paymentDat
       pickup: bookingData.pickup || "",
       drop: bookingData.drop || ""
     },
-    metadata: { source: "move-payment.finalizeCapture", version: "3.0" },
+    metadata: { source: options.source || "move-payment.finalizeCapture", version: "3.0" },
     priority: "urgent",
     channel: options.channel || bookingData.channel || "multi_channel",
     nowMs
   });
-  return outbox.enqueueOutboxTx(tx, db, event);
 }
 
 /**
- * 5. booking.assigned — Fired when a driver/crew is assigned to a booking
+ * 4. booking.confirmed — Fired when online token payment or full payment is verified
  */
-async function emitBookingAssignedTx(tx, db, bookingId, bookingData, driverData, nowMs = Date.now(), options = {}) {
-  const event = outbox.createOutboxEvent({
+async function emitBookingConfirmedTx(tx, db, bookingId, bookingData, paymentData = {}, nowMs = Date.now(), options = {}) {
+  const event = buildBookingConfirmedEvent(bookingId, bookingData, paymentData, nowMs, options);
+  return outbox.enqueueOutboxTx(tx, db, event);
+}
+
+function buildBookingAssignedEvent(bookingId, bookingData, driverData, nowMs = Date.now(), options = {}) {
+  return outbox.createOutboxEvent({
     eventName: "booking.assigned",
     entityType: "booking",
     entityId: String(bookingId),
@@ -149,11 +158,18 @@ async function emitBookingAssignedTx(tx, db, bookingId, bookingData, driverData,
       date: bookingData.date || "",
       pickup: bookingData.pickup || ""
     },
-    metadata: { source: "assignment.handleAssign", version: "3.0" },
+    metadata: { source: options.source || "assignment.handleAssign", version: "3.0" },
     priority: "high",
     channel: options.channel || bookingData.channel || "whatsapp",
     nowMs
   });
+}
+
+/**
+ * 5. booking.assigned — Fired when a driver/crew is assigned to a booking
+ */
+async function emitBookingAssignedTx(tx, db, bookingId, bookingData, driverData, nowMs = Date.now(), options = {}) {
+  const event = buildBookingAssignedEvent(bookingId, bookingData, driverData, nowMs, options);
   return outbox.enqueueOutboxTx(tx, db, event);
 }
 
@@ -185,11 +201,8 @@ async function emitBookingCompletedTx(tx, db, bookingId, bookingData, completion
   return outbox.enqueueOutboxTx(tx, db, event);
 }
 
-/**
- * 7. payment.received — Fired whenever any payment is captured (advance, balance, full)
- */
-async function emitPaymentReceivedTx(tx, db, paymentId, paymentData, nowMs = Date.now(), options = {}) {
-  const event = outbox.createOutboxEvent({
+function buildPaymentReceivedEvent(paymentId, paymentData, nowMs = Date.now(), options = {}) {
+  return outbox.createOutboxEvent({
     eventName: "payment.received",
     entityType: "payment",
     entityId: String(paymentId),
@@ -210,6 +223,13 @@ async function emitPaymentReceivedTx(tx, db, paymentId, paymentData, nowMs = Dat
     channel: options.channel || paymentData.channel || "multi_channel",
     nowMs
   });
+}
+
+/**
+ * 7. payment.received — Fired whenever any payment is captured (advance, balance, full)
+ */
+async function emitPaymentReceivedTx(tx, db, paymentId, paymentData, nowMs = Date.now(), options = {}) {
+  const event = buildPaymentReceivedEvent(paymentId, paymentData, nowMs, options);
   return outbox.enqueueOutboxTx(tx, db, event);
 }
 
@@ -270,11 +290,8 @@ async function emitProjectMilestoneUpdatedTx(tx, db, projectId, milestoneData, n
   return outbox.enqueueOutboxTx(tx, db, event);
 }
 
-/**
- * 10. home_service.requested — Fired when an appliance or AC repair order is initiated
- */
-async function emitHomeServiceRequestedTx(tx, db, serviceId, serviceData, nowMs = Date.now()) {
-  const event = outbox.createOutboxEvent({
+function buildHomeServiceRequestedEvent(serviceId, serviceData, nowMs = Date.now(), options = {}) {
+  return outbox.createOutboxEvent({
     eventName: "home_service.requested",
     entityType: "lead",
     entityId: String(serviceId),
@@ -289,19 +306,23 @@ async function emitHomeServiceRequestedTx(tx, db, serviceId, serviceData, nowMs 
       scheduledDate: serviceData.date || null,
       notes: serviceData.notes || ""
     },
-    metadata: { source: "catalog-booking.createServiceOrder", version: "3.0" },
+    metadata: { source: options.source || "catalog-booking.createServiceOrder", version: "3.0" },
     priority: "high",
-    channel: "whatsapp",
+    channel: options.channel || "whatsapp",
     nowMs
   });
-  return outbox.enqueueOutboxTx(tx, db, event);
 }
 
 /**
- * 11. partner.assigned — Fired when a dispatch offer is officially assigned to a partner
+ * 10. home_service.requested — Fired when an appliance or AC repair order is initiated
  */
-async function emitPartnerAssignedTx(tx, db, partnerId, bookingRef, partnerData, nowMs = Date.now()) {
-  const event = outbox.createOutboxEvent({
+async function emitHomeServiceRequestedTx(tx, db, serviceId, serviceData, nowMs = Date.now(), options = {}) {
+  const event = buildHomeServiceRequestedEvent(serviceId, serviceData, nowMs, options);
+  return outbox.enqueueOutboxTx(tx, db, event);
+}
+
+function buildPartnerAssignedEvent(partnerId, bookingRef, partnerData, nowMs = Date.now()) {
+  return outbox.createOutboxEvent({
     eventName: "partner.assigned",
     entityType: "partner",
     entityId: String(partnerId),
@@ -320,6 +341,13 @@ async function emitPartnerAssignedTx(tx, db, partnerId, bookingRef, partnerData,
     channel: "whatsapp",
     nowMs
   });
+}
+
+/**
+ * 11. partner.assigned — Fired when a dispatch offer is officially assigned to a partner
+ */
+async function emitPartnerAssignedTx(tx, db, partnerId, bookingRef, partnerData, nowMs = Date.now()) {
+  const event = buildPartnerAssignedEvent(partnerId, bookingRef, partnerData, nowMs);
   return outbox.enqueueOutboxTx(tx, db, event);
 }
 
@@ -400,6 +428,13 @@ async function emitDailySummaryTx(tx, db, summaryId, summaryData, nowMs = Date.n
 }
 
 module.exports = {
+  buildLeadCreatedEvent,
+  buildBookingCreatedEvent,
+  buildBookingConfirmedEvent,
+  buildBookingAssignedEvent,
+  buildPaymentReceivedEvent,
+  buildHomeServiceRequestedEvent,
+  buildPartnerAssignedEvent,
   emitLeadCreatedTx,
   emitLeadQualifiedTx,
   emitBookingCreatedTx,

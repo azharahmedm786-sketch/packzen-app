@@ -30,7 +30,7 @@ const pub = (f) => fs.readFileSync(path.join(__dirname, "..", "..", "public", f)
   await assert.rejects(S.createSentQuote(req, { auth: { uid: "x" } }, deps), /Admins only/);
   await assert.rejects(S.createSentQuote(Object.assign({}, req, { phone: "123" }), { auth: { uid: "admin" } }, deps), /10-digit/);
   const out = await S.createSentQuote(req, { auth: { uid: "admin" } }, deps);
-  assert.ok(/^https:\/\/packzenblr\.in\/quote\.html\?t=[A-Za-z0-9_-]{20,}$/.test(out.url) && out.total > 0 && out.advance === Math.round(out.total * 0.1));
+  assert.ok(/^https:\/\/packzenblr\.in\/quote\.html\?t=[A-Za-z0-9_-]{20,}$/.test(out.url) && out.total > 0 && out.advance === Math.round(out.total * 0.15) && out.advancePercent === 15);
   assert.ok(/Asha/.test(out.message) && out.message.includes(out.url));
   assert.ok(store.leads.L1.status === "quoted" && store.leads.L1.quotedAmount === out.total && store.leads.L1.quoteToken === out.token);
   ok("send quote: admin-only, validated, priced by the server, link + WhatsApp text, lead moves to 'quoted'");

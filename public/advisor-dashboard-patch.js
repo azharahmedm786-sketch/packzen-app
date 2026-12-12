@@ -692,9 +692,16 @@ function advAssignDriver(bookingId, driverUid, expectedDriverUid) {
    ============================================================ */
 (function attachErrorVisibility() {
   function watch(collectionName, roleValue) {
-    if (!window._firebase) { setTimeout(() => watch(collectionName, roleValue), 500); return; }
+    if (!window._firebase || !window._firebase.auth || !window._firebase.auth.currentUser) {
+      setTimeout(() => watch(collectionName, roleValue), 800);
+      return;
+    }
     window._firebase.db.collection("users").where("role", "==", roleValue)
-      .onSnapshot(() => {}, err => toast("⚠️ " + collectionName + ": " + err.message));
+      .onSnapshot(() => {}, err => {
+        if (window._firebase.auth && window._firebase.auth.currentUser) {
+          toast("⚠️ " + collectionName + ": " + err.message);
+        }
+      });
   }
   watch("Customers", "customer");
   watch("Drivers", "driver");

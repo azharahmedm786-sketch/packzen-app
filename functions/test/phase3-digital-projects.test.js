@@ -520,6 +520,26 @@ class MockDb {
   assert.strictEqual(workerEmailSent, true);
   ok("21. Full Worker Batch Execution: Automation worker claims and dispatches digital project outbox events");
 
+  // =============================================================
+  // PART 8: CUSTOMER SELF-SERVE DIGITAL PROJECT PROJECTION (Test 22)
+  // =============================================================
+  await assert.rejects(
+    async () => digital.getCustomerDigitalProjects(db, {}, { auth: null }),
+    /UNAUTHENTICATED/
+  );
+  const custView = await digital.getCustomerDigitalProjects(db, {}, {
+    auth: { uid: "cust_uid_suresh", token: { email: "dr.suresh@bangalorespine.in", email_verified: true } }
+  });
+  assert.strictEqual(custView.ok, true);
+  assert.strictEqual(custView.projects.length, 1);
+  assert.strictEqual(custView.projects[0].projectId, "PZD-2026-001");
+  assert.strictEqual(custView.projects[0].createdBy, undefined, "Internal admin fields must not leak to customers");
+  const otherCustView = await digital.getCustomerDigitalProjects(db, {}, {
+    auth: { uid: "other_uid", token: { email: "stranger@example.com", email_verified: true } }
+  });
+  assert.strictEqual(otherCustView.projects.length, 0);
+  ok("22. Customer Project View: Returns only verified customer projects without leaking other clients or internal metadata");
+
   console.log(`\n======================================================`);
   console.log(` ALL ${pass} PHASE 3 DIGITAL PROJECT TESTS PASSED!`);
   console.log(`======================================================\n`);

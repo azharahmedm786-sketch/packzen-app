@@ -34,27 +34,31 @@ async function handleRecordCollection(data, context, deps) {
     if (!isAdmin && !(isDriver && bd.driverUid === uid)) return { error: ["permission-denied", "Only the assigned driver can record a payment."] };
     if (c.exists) return { already: true, balanceDue: bd.balanceDue };
     if (!["assigned", "packing", "transit"].includes(bd.status)) return { error: ["failed-precondition", "Payments can only be recorded for an active job."] };
+    if (bd.paymentStatus === "refunded") return { error: ["failed-precondition", "This booking has been refunded and cannot accept balance collections."] };
     const due = Number(bd.balanceDue);
     if (!Number.isFinite(due)) return { error: ["failed-precondition", "This booking has no recorded balance. Ask the admin."] };
     if (amount > due) return { error: ["invalid-argument", "That's more than the balance due (₹" + due + ")."] };
     const paid = (Number(bd.paid) || 0) + amount;
     const balanceDue = due - amount;
-    tx.set(cRef, { amount, method, by: uid, byRole: isAdmin ? "admin" : "driver", at: deps.now(), balanceBefore: due, balanceAfter: balanceDue });
-    // cashCollected: money the crew physically holds (deducted from their payout)
-    tx.update(bRef, { paid, balanceDue, paymentStatus: balanceDue === 0 ? "paid" : "partially_paid", lastCollectionAt: deps.now(),
-      cashCollected: (Number(bd.cashCollected) || 0) + (method === "cash" ? amount : 0) });
 
-    // PackZen 3.0: Enqueue payment.received for recorded balance collection
+    // PackZen 3.0: Enqueue payment.received BEFORE writes (Firestore read-before-write rule)
     try {
       const producers = require("./automation-producers");
       await producers.emitPaymentReceivedTx(tx, db, requestId, {
         bookingRef: bd.bookingRef || bookingId,
+        customerName: bd.customerName || "Customer",
+        customerEmail: bd.email || "",
         amount,
         method: "balance_" + method,
         division: bd.division || "logistics",
         source: "balance.handleRecordCollection"
       }, deps.now());
     } catch (err) {}
+
+    tx.set(cRef, { amount, method, by: uid, byRole: isAdmin ? "admin" : "driver", at: deps.now(), balanceBefore: due, balanceAfter: balanceDue });
+    // cashCollected: money the crew physically holds (deducted from their payout)
+    tx.update(bRef, { paid, balanceDue, paymentStatus: balanceDue === 0 ? "paid" : "partially_paid", lastCollectionAt: deps.now(),
+      cashCollected: (Number(bd.cashCollected) || 0) + (method === "cash" ? amount : 0) });
 
     return { ok: true, balanceDue };
   });

@@ -12,6 +12,7 @@ const functions = require("firebase-functions/v1");
 const admin = require("firebase-admin");
 const crypto = require("crypto");
 const { BREVO_SECRETS } = require("./brevo-client");
+const { isCorsOriginAllowed } = require("./cors-policy");
 const REGION = "asia-south1";
 const ALLOWED_ORIGINS = ["https://packzenblr.in", "https://www.packzenblr.in"];
 
@@ -40,10 +41,11 @@ async function record(db, e, nowMs) {
 
 exports.logClientError = functions.region(REGION).runWith({ memory: "128MB", maxInstances: 5 }).https.onRequest(async (req, res) => {
   const origin = req.get("origin") || "";
-  if (ALLOWED_ORIGINS.includes(origin)) { res.set("Access-Control-Allow-Origin", origin); res.set("Vary", "Origin"); }
+  const originAllowed = isCorsOriginAllowed(origin, ALLOWED_ORIGINS);
+  if (originAllowed) { res.set("Access-Control-Allow-Origin", origin); res.set("Vary", "Origin"); }
   res.set("Access-Control-Allow-Methods", "POST"); res.set("Access-Control-Allow-Headers", "Content-Type");
   if (req.method === "OPTIONS") return res.status(204).end();
-  if (req.method !== "POST" || !ALLOWED_ORIGINS.includes(origin)) return res.status(204).end();
+  if (req.method !== "POST" || !originAllowed) return res.status(204).end();
   try {
     const db = admin.firestore();
     const ip = clean(req.ip || req.get("x-forwarded-for") || "x", 64);

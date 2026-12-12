@@ -66,11 +66,11 @@
       projectId: "packzen-staging-3",
       authDomain: "packzen-staging-3.firebaseapp.com",
       storageBucket: "packzen-staging-3.firebasestorage.app",
-      apiKey: "", // Staging Web API key provisioned in Phase 3C
-      appId: "",  // Staging Web App ID provisioned in Phase 3C
-      messagingSenderId: "",
-      measurementId: "",
-      googleMapsKey: "", // Staging restricted key or empty
+      apiKey: "AIzaSyAYuZj-McFFOtvNEpDIYYCeP8OD63pdfq4",
+      appId: "1:109164432166:web:8e0bd0d544e98a92294fe7",
+      messagingSenderId: "109164432166",
+      measurementId: "G-WCCXQXPMMN",
+      googleMapsKey: "", // Staging restricted key or empty until owner provisions GOOGLE_MAPS_KEY
       razorpayKey: "",   // Staging test key (rzp_test_* only); NEVER live
       appCheckRecaptchaV3SiteKey: "",
       functionsBaseUrl: "https://asia-south1-packzen-staging-3.cloudfunctions.net"
@@ -298,6 +298,43 @@
     return legacy;
   }
 
+  /**
+   * Centralized Customer Contact Configuration
+   * Update supportEmail in one place when final official mailbox is ready.
+   */
+  var CONTACT_CONFIG = {
+    supportEmail: "support@packzenblr.in",
+    phoneDisplay: "+91 99450 95453",
+    phoneE164: "+919945095453",
+    whatsapp: "919945095453"
+  };
+
+  function getContactConfig() {
+    return Object.assign({}, CONTACT_CONFIG);
+  }
+
+  function hydrateContactDom() {
+    if (typeof document === "undefined") return;
+    try {
+      document.querySelectorAll("[data-pz-support-email]").forEach(function (el) {
+        if (el.tagName === "A") {
+          el.setAttribute("href", "mailto:" + CONTACT_CONFIG.supportEmail);
+        }
+        if (el.getAttribute("data-pz-support-email") === "text") {
+          el.textContent = CONTACT_CONFIG.supportEmail;
+        }
+      });
+    } catch (_) {}
+  }
+
+  if (typeof document !== "undefined") {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", hydrateContactDom);
+    } else {
+      hydrateContactDom();
+    }
+  }
+
   return {
     getEnvironment: getEnvironment,
     getFunctionsBaseUrl: getFunctionsBaseUrl,
@@ -306,6 +343,7 @@
     getRazorpayKey: getRazorpayKey,
     validateRazorpayCheckout: validateRazorpayCheckout,
     getGoogleMapsKey: getGoogleMapsKey,
+    getContactConfig: getContactConfig,
     getLegacyEnv: getLegacyEnv,
     _configs: ENV_CONFIGS
   };

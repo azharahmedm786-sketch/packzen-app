@@ -66,6 +66,17 @@ function pickRefund(entity) {
   };
 }
 
+async function markPendingNeedsReviewTx(db, orderId, paymentId, reviewReason, serverTimestamp) {
+  const ref = db.collection(mp.PENDING_COLLECTION).doc(orderId);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return false;
+    if ((snap.data() || {}).status === "consumed") return false;
+    tx.update(ref, { status: "needs_review", reviewReason, capturedPaymentId: paymentId, lastEventAt: serverTimestamp });
+    return true;
+  });
+}
+
 /* ═══ captured payment (webhook OR reconciliation) ═══ */
 async function applyCapturedPayment(deps, pay, via) {
   const logger = deps.logger || console;
@@ -96,11 +107,11 @@ async function applyCapturedPayment(deps, pay, via) {
   }
   const p = pSnap.data();
   if (!p.uid) {
-    await db.collection(mp.PENDING_COLLECTION).doc(orderId).update({ status: "needs_review", reviewReason: "legacy_no_uid", capturedPaymentId: pay.id, lastEventAt: deps.serverTimestamp() });
+    await markPendingNeedsReviewTx(db, orderId, pay.id, "legacy_no_uid", deps.serverTimestamp());
     return "needs_review";
   }
   if (pay.currency !== (p.currency || "INR") || pay.amount !== Number(p.payNow) * 100) {
-    await db.collection(mp.PENDING_COLLECTION).doc(orderId).update({ status: "needs_review", reviewReason: "amount_or_currency_mismatch", capturedPaymentId: pay.id, lastEventAt: deps.serverTimestamp() });
+    await markPendingNeedsReviewTx(db, orderId, pay.id, "amount_or_currency_mismatch", deps.serverTimestamp());
     logger.error("rzp_capture_mismatch", { orderId, payment: mp.maskId(pay.id) });
     return "mismatch";
   }
@@ -155,14 +166,23 @@ async function handleWebhook(req, deps) {
   if (!/^[A-Za-z0-9_\-]+$/.test(eventId)) return { status: 400, body: { ok: false } };
 
   const db = deps.db;
+  const nowMs = typeof deps.now === "function" ? deps.now() : Date.now();
   const evRef = db.collection(EVENTS_COLLECTION).doc(eventId);
   const claim = await db.runTransaction(async (tx) => {
     const s = await tx.get(evRef);
-    if (s.exists && TERMINAL_EVENT_STATES.has(s.data().status)) return "duplicate";
-    tx.set(evRef, { event: evt.event, status: "processing", attempts: ((s.exists && s.data().attempts) || 0) + 1, receivedAt: deps.serverTimestamp() });
+    const existing = s.exists ? (s.data() || {}) : null;
+    if (existing && TERMINAL_EVENT_STATES.has(existing.status)) return "duplicate";
+    if (existing && existing.status === "processing" && Number(existing.leaseExpiresAtMs || 0) > nowMs) return "in_progress";
+    tx.set(evRef, {
+      event: evt.event,
+      status: "processing",
+      leaseExpiresAtMs: nowMs + 60 * 1000,
+      attempts: ((existing && existing.attempts) || 0) + 1,
+      receivedAt: deps.serverTimestamp(),
+    });
     return "claimed";
   });
-  if (claim === "duplicate") return { status: 200, body: { ok: true, duplicate: true } };
+  if (claim === "duplicate" || claim === "in_progress") return { status: 200, body: { ok: true, duplicate: true, inProgress: claim === "in_progress" } };
 
   let result = "ignored";
   const ids = {};
@@ -181,8 +201,10 @@ async function handleWebhook(req, deps) {
       }
       ids.orderId = pay.order_id; ids.paymentId = pay.id;
       if (evt.event === "payment.captured" || evt.event === "order.paid") {
-        if (pay.status !== "captured") result = await applyPendingStatus(deps, pay, "authorized");
-        else result = await applyCapturedPayment(deps, pay, "webhook");
+        if (pay.status === "captured") result = await applyCapturedPayment(deps, pay, "webhook");
+        else if (pay.status === "authorized") result = await applyPendingStatus(deps, pay, "authorized");
+        else if (pay.status === "failed") result = await applyPendingStatus(deps, pay, "failed");
+        else result = "ignored";
       } else if (evt.event === "payment.authorized") {
         result = await applyPendingStatus(deps, pay, "authorized");
       } else if (evt.event === "payment.failed") {
@@ -190,7 +212,8 @@ async function handleWebhook(req, deps) {
       }
     }
   } catch (e) {
-    // Transient (Firestore/network): leave event "processing" so Razorpay's retry re-runs it.
+    // Transient (Firestore/network): release active lease so Razorpay retry can re-run it immediately, leaving status "processing".
+    try { await evRef.update({ leaseExpiresAtMs: 0 }); } catch (_) {}
     logger.error("rzp_webhook_error", { event: evt.event, eventId, message: String(e && e.message).slice(0, 120) });
     if (deps.recordFailure) await deps.recordFailure("razorpayWebhook", "processing_error");
     return { status: 500, body: { ok: false } };

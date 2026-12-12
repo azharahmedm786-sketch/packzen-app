@@ -59,6 +59,20 @@ async function rewardReferrer(deps, bookingRef, before, after) {
   return { rewarded: reward, referrerUid: referrer.id };
 }
 
+async function followUpEmailFor(db, b) {
+  if (b.email) return b.email;
+  if (!b.customerUid || !db || typeof db.collection !== "function") return null;
+  try {
+    const u = await db.collection("users").doc(b.customerUid).get();
+    if (!u || !u.exists) return null;
+    const ud = u.data() || {};
+    if (ud.prefEmail === false) return null;
+    return ud.email || null;
+  } catch (_) {
+    return null;
+  }
+}
+
 /** Pure core: pick completed moves from 3 days ago that haven't had a follow-up. */
 async function followUps(deps) {
   const nowMs = deps.now();
@@ -67,9 +81,11 @@ async function followUps(deps) {
   let sent = 0;
   for (const d of q.docs) {
     const b = d.data() || {};
-    if (b.postMoveFollowUpAt || !DONE.includes(b.status) || b.bookingType === "parcel" || b.bookingType === "service" || !b.email) continue;
+    if (b.postMoveFollowUpAt || !DONE.includes(b.status) || b.bookingType === "parcel" || b.bookingType === "service") continue;
+    const recipient = await followUpEmailFor(deps.db, b);
+    if (!recipient) continue;
     await d.ref.update({ postMoveFollowUpAt: nowMs });
-    if (b.email && deps.sendEmail) await deps.sendEmail("follow_up", b.email, { bookingRef: b.bookingRef || null, customerName: b.customerName || "", emoji: "🏠",
+    if (deps.sendEmail) await deps.sendEmail("follow_up", recipient, { bookingRef: b.bookingRef || null, customerName: b.customerName || "", emoji: "🏠",
       subject: "Settled into your new home? 🏠", title: "Hope the move went well!", subtitle: "A little help for your new place",
       paragraphs: ["We hope you're settling in nicely. If your AC needs installing or servicing, or your washing machine or fridge needs installing or a check-up, we can help — fixed prices, booked online in a minute.",
         "If you were happy with your move, a quick Google review helps other families find us. And share your referral code from My Bookings — your friends get ₹200 off and you get ₹200 off your next booking."],

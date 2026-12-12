@@ -12,7 +12,11 @@ const assert = require("node:assert/strict");
 const {
   getExecutiveOverview,
   getUnifiedCustomerProfile,
-  getOwnerActionStream
+  getOwnerActionStream,
+  recordLedgerEntry,
+  upsertServicePartner,
+  updateLeadEcosystem,
+  addProspectRecord
 } = require("../unified-command");
 
 class MockQuerySnapshot {
@@ -233,4 +237,86 @@ test("4. Owner Action Stream: Prioritizes SLA breaches and critical actions", as
   const projAction = actionStream.alerts.find(a => a.entityId === "proj_overdue");
   assert.ok(projAction);
   assert.strictEqual(projAction.type, "outstanding_balance");
+});
+
+test("5. Server-Mediated Mutations: recordLedgerEntry dedup, upsertServicePartner, updateLeadEcosystem & addProspectRecord", async () => {
+  const store = new Map();
+  store.set("leads/lead_1", { id: "lead_1", name: "Ramesh", status: "new", division: "logistics" });
+
+  const mockTxDb = {
+    collection(col) {
+      return {
+        doc(id) {
+          const k = `${col}/${id}`;
+          return {
+            id,
+            path: k,
+            async get() {
+              const d = store.get(k);
+              return { id, exists: !!d, data: () => (d ? Object.assign({}, d) : undefined) };
+            },
+            async set(data) {
+              store.set(k, Object.assign({}, data));
+            },
+            async update(patch) {
+              const prev = store.get(k) || {};
+              store.set(k, Object.assign({}, prev, patch));
+            }
+          };
+        }
+      };
+    },
+    async runTransaction(fn) {
+      const tx = {
+        async get(ref) { return ref.get(); },
+        set(ref, data) { store.set(ref.path, Object.assign({}, data)); },
+        update(ref, patch) {
+          const prev = store.get(ref.path) || {};
+          store.set(ref.path, Object.assign({}, prev, patch));
+        }
+      };
+      return fn(tx);
+    }
+  };
+
+  // Ledger atomic create + idempotent duplicate protection
+  const l1 = await recordLedgerEntry(mockTxDb, {
+    date: "2026-12-10", division: "logistics", refId: "MOV-100",
+    type: "collection", subcat: "payment", desc: "Advance collection", amount: 1500
+  }, { auth: { uid: "admin_1" } });
+  assert.strictEqual(l1.ok, true);
+  assert.strictEqual(l1.duplicate, false);
+
+  const lDup = await recordLedgerEntry(mockTxDb, {
+    date: "2026-12-10", division: "logistics", refId: "MOV-100",
+    type: "collection", subcat: "payment", desc: "Advance collection", amount: 1500
+  }, { auth: { uid: "admin_1" } });
+  assert.strictEqual(lDup.ok, false);
+  assert.strictEqual(lDup.duplicate, true);
+
+  await assert.rejects(() => recordLedgerEntry(mockTxDb, { amount: -10, desc: "bad" }), /INVALID_AMOUNT/);
+
+  // Partner upsert + availability toggle
+  const pRes = await upsertServicePartner(mockTxDb, {
+    id: "PZT-TEST", name: "Kiran AC Tech", phone: "9845012345",
+    category: "ac", locations: ["HSR Layout"], partnerPayout: 550
+  }, { auth: { uid: "admin_1" } });
+  assert.strictEqual(pRes.ok, true);
+  const pToggle = await upsertServicePartner(mockTxDb, { partnerId: "PZT-TEST", availability: "busy" }, { auth: { uid: "admin_1" } });
+  assert.strictEqual(pToggle.partner.availability, "busy");
+
+  // Lead update writes workflow_history audit entry
+  const uRes = await updateLeadEcosystem(mockTxDb, {
+    leadId: "lead_1", status: "qualified", nextAction: "Send quote"
+  }, { auth: { uid: "admin_1" } });
+  assert.strictEqual(uRes.ok, true);
+  assert.strictEqual(store.get("leads/lead_1").status, "qualified");
+  const wfEntries = Array.from(store.entries()).filter(([k]) => k.startsWith("workflow_history/wf_lead_lead_1_"));
+  assert.strictEqual(wfEntries.length, 1);
+  assert.strictEqual(wfEntries[0][1].toStage, "qualified");
+
+  // Prospect add
+  const prRes = await addProspectRecord(mockTxDb, { businessName: "Lotus Dental", locality: "Indiranagar" }, { auth: { uid: "admin_1" } });
+  assert.strictEqual(prRes.ok, true);
+  assert.strictEqual(prRes.prospect.businessName, "Lotus Dental");
 });

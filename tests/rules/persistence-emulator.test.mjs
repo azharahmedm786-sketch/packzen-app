@@ -130,22 +130,24 @@ try {
   }
   logPass("4. Create and retrieve Partner record (persisted in partners collection)");
 
-  // 5. Create and retrieve Digital project (admin client write via firestore.rules allow create: if isAdmin())
+  // 5. Create and retrieve Digital project (Server-only mutation via Cloud Function; admin reads via firestore.rules)
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const sDb = ctx.firestore();
+    await setDoc(doc(sDb, "projects/TEST_PROJ_001"), {
+      businessName: "SYNTHETIC TEST - Health Clinic Web",
+      amount: 14999,
+      advancePaid: 7500,
+      balanceDue: 7499,
+      status: "in_progress",
+      scope: "5-page clinic site with booking integration"
+    });
+  });
   const projRef = doc(adminFs, "projects/TEST_PROJ_001");
-  const projData = {
-    businessName: "SYNTHETIC TEST - Health Clinic Web",
-    amount: 14999,
-    advancePaid: 7500,
-    balanceDue: 7499,
-    status: "in_progress",
-    scope: "5-page clinic site with booking integration"
-  };
-  await setDoc(projRef, projData);
   const projSnap = await getDoc(projRef);
   if (!projSnap.exists() || projSnap.data().balanceDue !== 7499) {
-    throw new Error("Failed to create/retrieve Digital project in Firestore Emulator");
+    throw new Error("Failed to retrieve Digital project from Firestore Emulator");
   }
-  logPass("5. Create and retrieve Digital project (persisted with scope and balance due)");
+  logPass("5. Retrieve server-written Digital project (persisted with scope and balance due)");
 
   // 6. Create and retrieve ledger transactions + duplicate prevention check
   const ledgerRef = doc(adminFs, "ledger/TEST_LEDGER_001");
@@ -207,15 +209,18 @@ try {
   }
   logPass("8. Assign partner to lead (persisted assignedPartnerId and updated status to 'assigned')");
 
-  // 9. Record project payment and decrement balance
+  // 9. Record project payment (server-only update) and decrement balance; record ledger entry via admin client
   const paymentAmount = 7499;
   const currentProjSnap = await getDoc(projRef);
   const currentBalance = currentProjSnap.data().balanceDue;
   const newBalance = Math.max(0, currentBalance - paymentAmount);
-  await updateDoc(projRef, {
-    balanceDue: newBalance,
-    finalPaid: paymentAmount,
-    status: "completed"
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const sDb = ctx.firestore();
+    await updateDoc(doc(sDb, "projects/TEST_PROJ_001"), {
+      balanceDue: newBalance,
+      finalPaid: paymentAmount,
+      status: "completed"
+    });
   });
   // Record settlement transaction in ledger
   const finalLedgerRef = doc(adminFs, "ledger/TEST_LEDGER_002");

@@ -112,7 +112,7 @@
         '<div class="nb-qty-row"><button type="button" class="nb-qty-btn" data-f="' + k + '" data-d="-1" aria-label="Fewer ' + esc(LABELS[k]) + '">−</button>' +
         '<span style="min-width:22px;text-align:center;font-weight:800">' + q + '</span><button type="button" class="nb-qty-btn" data-f="' + k + '" data-d="1" aria-label="More ' + esc(LABELS[k]) + '">+</button></div></div>';
     }).join("");
-    if ($("nbCartonQty")) $("nbCartonQty").textContent = S.cartons;
+    if ($("nbCartonQty")) $("nbCartonQty").value = S.cartons;
   }
   document.addEventListener("click", function (e) {
     var t = e.target.closest && e.target.closest("[data-size],[data-veh],[data-f]"); if (!t || !t.closest("#secNewbooking")) return;
@@ -133,7 +133,7 @@
     document.querySelectorAll("#nbTypeGrid .nb-type-card").forEach(function (c) { c.classList.toggle("selected", (c.getAttribute("onclick") || "").indexOf("'" + type + "'") >= 0); });
     renderSizes(); renderFurniture(); window.nbSaveDraft(); window.nbCalc();
   };
-  window.nbCartonQty = function (d) { S.cartons = Math.max(0, Math.min(500, S.cartons + d * 5)); if ($("nbCartonQty")) $("nbCartonQty").textContent = S.cartons; window.nbSaveDraft(); window.nbCalc(); };
+  window.nbCartonQty = function (d) { S.cartons = Math.max(0, Math.min(500, S.cartons + d * 5)); if ($("nbCartonQty")) $("nbCartonQty").value = S.cartons; window.nbSaveDraft(); window.nbCalc(); };
   window.nbSelectPayment = function (mode) {
     document.querySelectorAll(".nb-pay-opt").forEach(function (o) { o.classList.toggle("selected", (o.getAttribute("onclick") || "").indexOf("'pay_later'") >= 0); });
     if (mode !== "pay_later") err("Phone bookings are Pay Later. The customer can pay the advance online from My Bookings, or the crew collects on the day.");
@@ -146,10 +146,12 @@
   };
 
   function quoteInput() {
+    var stOn = chk("nbStorage");
     return { pickup: val("nbPickup"), drop: val("nbDrop"), km: 0, vehicleId: S.vehicleId || "tata_ace", furniture: Object.assign({}, S.furniture),
       cartonQty: S.cartons, pickupFloor: parseInt(val("nbPickupFloor") || "0", 10) || 0, dropFloor: parseInt(val("nbDropFloor") || "0", 10) || 0,
       liftAvailable: chk("nbLift"), packingService: chk("nbPacking"), extraHelpers: 0, acCount: 0,
       needCarpenter: chk("nbDismantle") || chk("nbAssembly"), needElectrician: false, isInterstate: false,
+      storageNeeded: stOn, storageDays: stOn ? Math.max(1, parseInt(val("nbStorageDays") || "1", 10) || 1) : 0,
       promoCode: S.coupon || null, moveDate: val("nbDate") };
   }
   function details() {
@@ -226,6 +228,7 @@
       window.scrollTo({ top: 0, behavior: "smooth" });
       if (btn) { btn.disabled = false; btn.textContent = "✅ Create Booking"; }
       if (typeof window.showToast === "function") window.showToast("✅ Booking " + r.bookingRef + " created");
+      else if (typeof toast === "function") toast("✅ Booking " + r.bookingRef + " created");
     }).catch(function (e) {
       S.busy = false; if (btn) { btn.disabled = false; btn.textContent = "✅ Create Booking"; }
       err((e && e.message) || "Could not create the booking. Please try again.");
@@ -309,6 +312,11 @@
   }
   function loadMaps() {
     if (attachAutocomplete() || mapsRequested) return;
+    if (document.querySelector('script[src*="maps.googleapis.com/maps/api/js"]')) {
+      mapsRequested = true;
+      setTimeout(attachAutocomplete, 800);
+      return;
+    }
     var key = window.ENV && window.ENV.GOOGLE_MAPS_KEY; if (!key) return;
     mapsRequested = true;
     window.pzAdvisorMapsReady = function () { attachAutocomplete(); };

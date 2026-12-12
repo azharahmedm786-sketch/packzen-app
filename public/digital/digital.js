@@ -40,7 +40,13 @@
     if (!f.elements.consent.checked) return (err.textContent = "Please agree to be contacted about your enquiry.");
     var notes = [v("package") && "package: " + v("package"), v("btype") && "type: " + v("btype"), v("details")].filter(Boolean).join(" | ");
     var btn = f.querySelector("button[type=submit]"); sending = true; btn.disabled = true; btn.textContent = "Sending…";
-    var _submitUrl = (window.PackZenEnv && window.PackZenEnv.getFunctionUrl("submitLead")) || "https://asia-south1-packzen-e7539.cloudfunctions.net/submitLead"; // packzenblr.in
+    var _submitUrl = (window.PackZenEnv && typeof window.PackZenEnv.getFunctionUrl === "function" && window.PackZenEnv.getFunctionUrl("submitLead")) ||
+      (window.ENV && typeof window.ENV.getFunctionUrl === "function" && window.ENV.getFunctionUrl("submitLead")) || null;
+    if (!_submitUrl) {
+      sending = false; btn.disabled = false; btn.textContent = "Get my website quote";
+      err.textContent = "Enquiry service is unavailable in this environment. Please WhatsApp or call 9945095453.";
+      return;
+    }
     fetch(_submitUrl, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ data: { name: v("name"), phone: phone, email: v("email"), business: v("business"), service: v("service") || "website",

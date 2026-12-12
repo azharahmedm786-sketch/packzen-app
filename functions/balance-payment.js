@@ -30,11 +30,20 @@ async function handleCreateBalanceOrder(data, context, deps) {
   if (!uid) throw new BalancePayError("unauthenticated", "Please sign in to pay.");
   const bookingId = data && data.bookingId;
   if (typeof bookingId !== "string" || !/^[A-Za-z0-9_-]{6,128}$/.test(bookingId)) throw new BalancePayError("invalid-argument", "Invalid booking.");
+  const reqId = (data && typeof data.requestId === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(data.requestId)) ? data.requestId : null;
+  if (reqId) {
+    const lockSnap = await deps.db.collection("balanceOrderLocks").doc(`${uid}_${bookingId}_${reqId}`).get();
+    if (lockSnap.exists && (lockSnap.data() || {}).orderId) {
+      const ld = lockSnap.data();
+      return { orderId: ld.orderId, amount: ld.amountPaise, currency: "INR", keyId: deps.keyId, bookingRef: ld.bookingRef || null, duplicate: true };
+    }
+  }
   const snap = await deps.db.collection("bookings").doc(bookingId).get();
   if (!snap.exists) throw new BalancePayError("not-found", "Booking not found.");
   const b = snap.data() || {};
   if (b.customerUid !== uid) throw new BalancePayError("permission-denied", "This isn't your booking.");
   if (!ACTIVE.includes(b.status)) throw new BalancePayError("failed-precondition", "This booking can't take a payment now.");
+  if (b.paymentStatus === "refunded") throw new BalancePayError("failed-precondition", "This booking has already been refunded.");
   const due = Number(b.balanceDue);
   if (!Number.isInteger(due) || due <= 0) throw new BalancePayError("failed-precondition", "Nothing is due on this booking.");
   if (due > 500000) throw new BalancePayError("failed-precondition", "Please contact us to pay this balance.");
@@ -44,7 +53,12 @@ async function handleCreateBalanceOrder(data, context, deps) {
     notes: { flow: "balance", bookingId },
   });
   if (!order || !ORDER_RE.test(order.id) || Number(order.amount) !== due * 100) throw new BalancePayError("internal", "Couldn't start the payment. Please try again.");
-  await deps.db.collection(COLL).doc(order.id).set({ bookingId, uid, amount: due, status: "created", createdAt: deps.now() });
+  await deps.db.collection(COLL).doc(order.id).set({ bookingId, uid, amount: due, requestId: reqId, status: "created", createdAt: deps.now() });
+  if (reqId) {
+    await deps.db.collection("balanceOrderLocks").doc(`${uid}_${bookingId}_${reqId}`).set({
+      orderId: order.id, amountPaise: due * 100, bookingRef: b.bookingRef || null, createdAt: deps.now()
+    });
+  }
   (deps.logger || console).info("balance_order_created", { bookingId, amount: due });
   return { orderId: order.id, amount: due * 100, currency: "INR", keyId: deps.keyId, bookingRef: b.bookingRef || null };
 }
@@ -64,30 +78,38 @@ async function applyBalancePayment(deps, orderId, pay) {
     const b = await tx.get(bRef);
     const c = await tx.get(cRef);
     if (!b.exists) return { result: "no_booking" };
-    tx.update(oRef, { status: "paid", paymentId: pay.id, paidAt: deps.now() });
     if (c.exists) return { result: "already" };
     const bd = b.data() || {};
+    if (bd.paymentStatus === "refunded" || bd.status === "cancelled") {
+      return { result: "refunded_or_cancelled" };
+    }
     const due = Math.max(0, Number(bd.balanceDue) || 0);
     const applied = Math.min(due, od.amount);
     const over = od.amount - applied;
     const paid = (Number(bd.paid) || 0) + od.amount;
     const balanceDue = due - applied;
-    tx.set(cRef, { amount: od.amount, method: "online", paymentId: pay.id, orderId, by: od.uid, byRole: "customer", at: deps.now(), balanceBefore: due, balanceAfter: balanceDue, overpaid: over });
-    const upd = { paid, balanceDue, paymentStatus: balanceDue === 0 ? "paid" : "partially_paid", lastCollectionAt: deps.now() };
-    if (over > 0) { upd.overpaidAmount = (Number(bd.overpaidAmount) || 0) + over; upd.needsRefundReview = true; }
-    tx.update(bRef, upd);
+    const onlineIds = Array.isArray(bd.onlinePaymentIds) ? bd.onlinePaymentIds.slice() : (bd.paymentId ? [bd.paymentId] : []);
+    if (!onlineIds.includes(pay.id)) onlineIds.push(pay.id);
 
-    // PackZen 3.0: Enqueue payment.received for balance settlement
+    // PackZen 3.0: Enqueue payment.received BEFORE any tx.set / tx.update (Firestore read-before-write rule)
     try {
       const producers = require("./automation-producers");
       await producers.emitPaymentReceivedTx(tx, db, pay.id, {
         orderId,
         bookingRef: bd.bookingRef || od.bookingId,
+        customerName: bd.customerName || "Customer",
+        customerEmail: bd.email || "",
         amount: od.amount,
         method: "razorpay_balance",
         division: bd.division || "logistics"
       }, deps.now());
     } catch (err) {}
+
+    tx.update(oRef, { status: "paid", paymentId: pay.id, paidAt: deps.now() });
+    tx.set(cRef, { amount: od.amount, method: "online", paymentId: pay.id, orderId, by: od.uid, byRole: "customer", at: deps.now(), balanceBefore: due, balanceAfter: balanceDue, overpaid: over });
+    const upd = { paid, balanceDue, paymentStatus: balanceDue === 0 ? "paid" : "partially_paid", lastCollectionAt: deps.now(), onlinePaymentIds: onlineIds, balancePaymentId: pay.id };
+    if (over > 0) { upd.overpaidAmount = (Number(bd.overpaidAmount) || 0) + over; upd.needsRefundReview = true; }
+    tx.update(bRef, upd);
 
     return { result: "processed", balanceDue, overpaid: over, bookingId: od.bookingId };
   });

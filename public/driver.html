@@ -641,7 +641,7 @@ function pzDriverPreview() {
   document.body.insertBefore(b, document.body.firstChild);
 }
 function toggleOnline(online) {
-  if (window.PZ_ADMIN_PREVIEW && online) { if (typeof showToast === "function") showToast("Admin preview: going online is disabled."); else alert("Admin preview: going online is disabled."); setOnlineUI(false); return; }
+  if (window.PZ_ADMIN_PREVIEW && online) { if (typeof toast === "function") toast("Admin preview: going online is disabled."); else alert("Admin preview: going online is disabled."); setOnlineUI(false); return; }
   if (!driverUser) return;
   setOnlineUI(online);
   window._firebase.db.collection("users").doc(driverUser.uid).update({ isOnline: online });
@@ -717,10 +717,11 @@ function listenForBooking() {
   if (bookingListener) { bookingListener(); bookingListener = null; }
   bookingListener = window._firebase.db.collection("bookings")
     .where("driverUid", "==", driverUser.uid)
-    .where("status", "in", ["assigned","packing","transit"])
+    .where("status", "in", ["assigned","packing","transit","delivered"])
     .onSnapshot(snap => {
       const todayStr = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
       let activeDoc = null;
+      let deliveredAwaitingPod = null;
       let todays = [];
       let upcoming = [];
 
@@ -729,6 +730,9 @@ function listenForBooking() {
         d.id = doc.id;
         if (d.status === "packing" || d.status === "transit") {
           activeDoc = d;
+        } else if (d.status === "delivered") {
+          const noPod = !Array.isArray(d.deliveryPhotos) || d.deliveryPhotos.length === 0;
+          if (noPod && (!d.date || d.date >= todayStr)) deliveredAwaitingPod = d;
         } else if (d.status === "assigned") {
           // If no date or date <= today, goes to Today's Jobs, else Upcoming
           // Date format in DB is assumed to be comparable strings like YYYY-MM-DD or standard formats
@@ -769,6 +773,7 @@ function listenForBooking() {
         upcomingList.innerHTML = "";
       }
 
+      if (!activeDoc && deliveredAwaitingPod) activeDoc = deliveredAwaitingPod;
       // Handle Active Job UI
       if (!activeDoc) {
         currentBookingId = null; currentBookingData = null;
@@ -1165,7 +1170,7 @@ function loadParcelJobs() {
                   <div style="font-weight:700; margin-top:5px;">Pickup: ${d.pickupAddress}</div>
                   <div style="font-weight:700; margin-top:5px;">Drop: ${d.deliveryAddress}</div>
                   <div style="margin-top:5px;">Receiver: ${d.receiverName} (${d.receiverMobile})</div>
-                  <div style="margin-top:10px; font-weight:800; font-size:1.1rem;">Delivery OTP: ${d.deliveryOTP}</div>
+                  <div style="margin-top:10px; font-weight:700; font-size:0.95rem; color:var(--text-muted);">Ask receiver for the 4-digit completion OTP at drop</div>
 
                   <button onclick="updateParcelStatus(${jsArg(doc.id)}, '${nextAction}')" class="btn-primary" style="margin-top:15px; padding:10px 15px; width:100%;">${btnLabel}</button>
                   <a href="https://maps.google.com/?q=${encodeURIComponent(raw.status==='in_transit' ? raw.deliveryAddress : raw.pickupAddress)}" target="_blank" class="btn-secondary" style="margin-top:10px; text-decoration:none; display:block; text-align:center;">Navigate</a>
@@ -1180,11 +1185,12 @@ function loadParcelJobs() {
 async function acceptParcelJob(jobId) {
    if (!confirm("Accept this parcel job?")) return;
    try {
+      const prof = (typeof driverProfileData !== "undefined" && driverProfileData) || {};
       await window._firebase.db.collection("parcelBookings").doc(jobId).update({
          driverUid: driverUser.uid,
-         driverName: driverDocData.name || "Driver",
-         driverPhone: driverDocData.phone || "",
-         driverVehicle: driverDocData.vehicleType || "Vehicle",
+         driverName: prof.name || (driverUser && driverUser.displayName) || "Driver",
+         driverPhone: prof.phone || "",
+         driverVehicle: prof.vehicleType || prof.vehicle || "Vehicle",
          status: "assigned",
          assignedAt: firebase.firestore.FieldValue.serverTimestamp()
       });
@@ -1197,10 +1203,17 @@ async function acceptParcelJob(jobId) {
 async function updateParcelStatus(jobId, newStatus) {
    if (newStatus === 'delivered') {
       const otp = prompt("Enter Delivery OTP from Customer:");
-      if (!otp) return;
-      const doc = await window._firebase.db.collection("parcelBookings").doc(jobId).get();
-      if (doc.data().deliveryOTP !== otp) {
-         alert("Invalid OTP");
+      if (!otp || !/^\d{4}$/.test(otp.trim())) {
+         alert("Please enter the customer's 4-digit completion OTP.");
+         return;
+      }
+      try {
+         const verifyFn = firebase.app().functions("asia-south1").httpsCallable("verifyCompletionOtp");
+         await verifyFn({ bookingId: jobId, otp: otp.trim() });
+         alert("Parcel delivery verified and completed!");
+         return;
+      } catch (e) {
+         alert("OTP verification failed: " + (e && e.message ? e.message : "Invalid code"));
          return;
       }
    } else {
@@ -1287,7 +1300,13 @@ function renderHistory(bookings) {
    EARNINGS
    ============================================ */
 let currentEarningsPeriod = "all";
-const RIDER_PLATFORM_PCT = 10;   // same as pricing-engine platformCommissionPercent
+function getRiderPlatformPct() {
+  if (typeof window.RIDER_PLATFORM_PCT === "number" && Number.isFinite(window.RIDER_PLATFORM_PCT)) return window.RIDER_PLATFORM_PCT;
+  if (window.PackZenPricing && window.PackZenPricing.config && Number.isFinite(Number(window.PackZenPricing.config.platformCommissionPercent))) {
+    return Number(window.PackZenPricing.config.platformCommissionPercent);
+  }
+  return 10;
+}
 
 function loadEarnings(period) {
   if (!driverUser) return;
@@ -1322,7 +1341,8 @@ function loadEarnings(period) {
       const count    = bookings.length;
       // Rider pay: job value minus PackZen's platform share (10%). Cash the rider
       // collected is already in their hands, so it is netted off the payout.
-      const shareOf  = (b) => Math.round((Number(b.total) || 0) * (100 - RIDER_PLATFORM_PCT) / 100);
+      const riderPct = getRiderPlatformPct();
+      const shareOf  = (b) => Math.round((Number(b.total) || 0) * (100 - riderPct) / 100);
       const share    = bookings.reduce((s, b) => s + shareOf(b), 0);
       const cashHeld = bookings.reduce((s, b) => s + (Number(b.cashCollected) || 0), 0);
       const paidOut  = bookings.reduce((s, b) => s + (Number(b.riderPaidAmount) || 0), 0);
@@ -1390,7 +1410,7 @@ function loadEarnings(period) {
             <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin:8px 0">
               <div style="background:var(--surface2);border-radius:8px;padding:6px 8px;text-align:center">
                 <div style="font-size:.65rem;color:var(--text-muted);font-weight:600">YOUR SHARE</div>
-                <div style="font-size:.85rem;font-weight:800;color:var(--text)">₹${Math.round(total * (100 - RIDER_PLATFORM_PCT) / 100).toLocaleString("en-IN")}</div>
+                <div style="font-size:.85rem;font-weight:800;color:var(--text)">₹${Math.round(total * (100 - getRiderPlatformPct()) / 100).toLocaleString("en-IN")}</div>
                 <div style="font-size:.62rem;color:var(--text-muted)">${Number(raw.riderPaidAmount) > 0 ? "paid ₹" + Number(raw.riderPaidAmount).toLocaleString("en-IN") : "payout pending"}</div>
               </div>
               <div style="background:rgba(0,201,110,.08);border-radius:8px;padding:6px 8px;text-align:center">
@@ -1462,7 +1482,9 @@ function filterEarnings(period, el) {
     document.body.appendChild(b);
   });
   window.addEventListener("appinstalled", function () { var b = document.getElementById("pzInstallBtn"); if (b) b.remove(); });
+  if ("serviceWorker" in navigator) { window.addEventListener("load", function () { navigator.serviceWorker.register("/sw.js").catch(function () {}); }); }
 })();
 </script>
+<script src="/pz-pricing-sync.js?v=1" defer></script>
 </body>
 </html>

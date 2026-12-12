@@ -54,6 +54,15 @@ async function collectIssues(db, now) {
     add("payment_needs_review", d.id, "Order " + d.id + " needs review (" + (p.reviewReason || "unknown reason") + ")");
   });
 
+  // 1b. overpaid bookings flagged for refund review
+  try {
+    const ov = await db.collection("bookings").where("needsRefundReview", "==", true).limit(50).get();
+    ov.docs.forEach((d) => {
+      const b = d.data() || {};
+      add("overpaid_refund_review", d.id, "Booking " + (b.bookingRef || d.id) + " overpaid by ₹" + (b.overpaidAmount || 0) + " — refund review required");
+    });
+  } catch (_) {}
+
   // 2. webhook problems
   const wh = await db.collection("razorpayWebhookEvents").where("status", "in", ["conflict", "mismatch", "needs_review", "processing"]).limit(100).get();
   wh.docs.forEach((d) => {

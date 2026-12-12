@@ -65,11 +65,13 @@
   }
 
   /* ── Structural Planning Assumptions (Configurable, No Mock Records) ─── */
+  const _pCfg = (typeof window !== "undefined" && window.PackZenPricing && window.PackZenPricing.config) || {};
+  const _digCfg = _pCfg.digital || {};
   const DEFAULT_ASSUMPTIONS = {
-    logistics: { avgTicket: 5000, directCost: 4500, contribution: 500, targetMonthlyVol: 20 },
+    logistics: { avgTicket: Math.max(Number(_pCfg.minimumFare) || 5000, 5000), directCost: 4500, contribution: 500, targetMonthlyVol: 20 },
     home_services: { avgTicket: 1500, directCost: 1200, contribution: 300, targetMonthlyVol: 40 },
-    digital_project: { avgTicket: 14999, directCost: 6999, contribution: 8000, targetMonthlyVol: 5 },
-    digital_care_plan: { avgTicket: 999, directCost: 299, contribution: 700, targetMonthlyVol: 30 },
+    digital_project: { avgTicket: Number(_digCfg.business) || 14999, directCost: 6999, contribution: Math.max(0, (Number(_digCfg.business) || 14999) - 6999), targetMonthlyVol: 5 },
+    digital_care_plan: { avgTicket: Number(_digCfg.carePlanMonthly) || 999, directCost: 299, contribution: Math.max(0, (Number(_digCfg.carePlanMonthly) || 999) - 299), targetMonthlyVol: 30 },
     sharedMonthlyOpex: 12000,
     longTermTargetNetProfit: 100000
   };
@@ -88,6 +90,11 @@
     prospects: loadLocal(STORAGE_KEYS.prospects, []),
     assumptions: loadLocal(STORAGE_KEYS.assumptions, DEFAULT_ASSUMPTIONS),
     allLeads: [],
+    serverOverview: null,
+    serverActionStream: null,
+    serverAnalytics: null,
+    serverCacheAt: { overview: 0, analytics: 0 },
+    serverInFlight: { overview: false, analytics: false },
     firestoreAvailable: false,
     activeUnsubscribers: []
   };
@@ -98,6 +105,51 @@
       return window._adminCallable(name);
     }
     return firebase.app().functions("asia-south1").httpsCallable(name);
+  }
+
+  function hasActiveFirebaseCallables() {
+    if (typeof window._adminCallable === "function") return true;
+    return !!(window.firebase && window.firebase.apps && window.firebase.apps.length && window._firebase?.auth?.currentUser);
+  }
+
+  async function refreshServerOverview(force = false) {
+    const now = Date.now();
+    if (!hasActiveFirebaseCallables()) return;
+    if (state.serverInFlight.overview) return;
+    if (!force && (now - state.serverCacheAt.overview) < 60000 && state.serverOverview) return;
+    state.serverInFlight.overview = true;
+    try {
+      const [ovRes, actRes] = await Promise.all([
+        getCallable("adminGetExecutiveOverview")({ divisionFilter: state.divisionFilter || "all" }),
+        getCallable("adminGetOwnerActionStream")({})
+      ]);
+      state.serverOverview = ovRes && ovRes.data ? ovRes.data : null;
+      state.serverActionStream = actRes && actRes.data ? actRes.data : null;
+      state.serverCacheAt.overview = Date.now();
+      if (document.getElementById("sectionOwner")?.classList.contains("active")) renderOwner();
+    } catch (err) {
+      console.warn("[PackZen Unified] Executive overview refresh skipped:", err && err.message);
+    } finally {
+      state.serverInFlight.overview = false;
+    }
+  }
+
+  async function refreshServerAnalytics(force = false) {
+    const now = Date.now();
+    if (!hasActiveFirebaseCallables()) return;
+    if (state.serverInFlight.analytics) return;
+    if (!force && (now - state.serverCacheAt.analytics) < 60000 && state.serverAnalytics) return;
+    state.serverInFlight.analytics = true;
+    try {
+      const res = await getCallable("adminGetAnalyticsReport")({ days: 30 });
+      state.serverAnalytics = res && res.data ? res.data : null;
+      state.serverCacheAt.analytics = Date.now();
+      if (document.getElementById("sectionAnalytics")?.classList.contains("active")) renderAnalyticsBI();
+    } catch (err) {
+      console.warn("[PackZen Unified] Analytics BI refresh skipped:", err && err.message);
+    } finally {
+      state.serverInFlight.analytics = false;
+    }
   }
 
   /* ── Helper Functions ───────────────────────────────────────── */
@@ -178,8 +230,8 @@
       const divLeads = leads.filter(l => div === "all" || getLeadDivision(l) === div);
       const divBookings = bookings.filter(b => {
         if (div === "all") return true;
-        if (div === "logistics") return !b.serviceCategory || b.serviceCategory === "moving";
-        if (div === "home_services") return b.serviceCategory === "home_services" || b.serviceCategory === "appliance";
+        if (div === "logistics") return (!b.serviceCategory || b.serviceCategory === "moving") && b.bookingType !== "service" && b.bookingType !== "parcel";
+        if (div === "home_services") return b.serviceCategory === "home_services" || b.serviceCategory === "appliance" || b.bookingType === "service";
         return false;
       });
       const divLedger = ledger.filter(tx => div === "all" || tx.division === div || (div === "all" && tx.division === "overhead"));
@@ -291,6 +343,7 @@
   function renderOwner() {
     const sec = $("sectionOwner");
     if (!sec) return;
+    refreshServerOverview(false);
 
     const today = todayStr();
     const leads = state.allLeads || window._leads || [];
@@ -301,8 +354,8 @@
     const filteredLeads = leads.filter(l => divFilter === "all" || getLeadDivision(l) === divFilter);
     const filteredBookings = bookings.filter(b => {
       if (divFilter === "all") return true;
-      if (divFilter === "logistics") return !b.serviceCategory || b.serviceCategory === "moving";
-      if (divFilter === "home_services") return b.serviceCategory === "home_services" || b.serviceCategory === "appliance";
+      if (divFilter === "logistics") return (!b.serviceCategory || b.serviceCategory === "moving") && b.bookingType !== "service" && b.bookingType !== "parcel";
+      if (divFilter === "home_services") return b.serviceCategory === "home_services" || b.serviceCategory === "appliance" || b.bookingType === "service";
       return false;
     });
     const filteredProjects = state.projects.filter(p => divFilter === "all" || divFilter === "digital");
@@ -486,6 +539,34 @@
                       Update
                     </button>
                   </div>
+                </div>
+              `).join("")}
+            </div>
+          `}
+        </div>
+      </div>
+
+      <!-- Unified Backend Action Stream (SLA + Dead-Letters + Project Balances) -->
+      <div class="table-card" id="pzEcoServerActionStream" style="margin-bottom:16px;">
+        <div class="table-hdr">
+          <div class="table-title">🛡️ Authoritative Server Alerts (${state.serverActionStream ? (state.serverActionStream.totalAlerts || 0) : "Syncing…"})</div>
+          <button class="eco-btn eco-btn-secondary" style="padding:4px 10px;font-size:0.75rem;" onclick="pzEco.syncServerBI(true)">🔄 Refresh Server Telemetry</button>
+        </div>
+        <div style="padding:14px;">
+          ${!state.serverActionStream ? `
+            <div style="color:var(--muted,#6B7D74);font-size:0.82rem;">Fetching live server SLA, project receivable, and outbox dead-letter telemetry…</div>
+          ` : (state.serverActionStream.alerts || []).length === 0 ? `
+            <div style="color:#15803d;font-size:0.85rem;">✅ Zero server-detected SLA breaches, high unpaid project balances, or outbox dead-letters.</div>
+          ` : `
+            <div style="display:grid;gap:8px;">
+              ${(state.serverActionStream.alerts || []).slice(0, 8).map(al => `
+                <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-radius:6px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.28);gap:8px;flex-wrap:wrap;">
+                  <div>
+                    <span class="eco-badge">${esc(al.severity)}</span>
+                    <strong style="margin-left:6px;">${esc(al.title)}</strong>
+                    <div style="font-size:0.78rem;color:var(--muted,#6B7D74);">${esc(al.subtitle)}</div>
+                  </div>
+                  <span style="font-size:0.75rem;font-weight:700;color:#b45309;">${esc(al.actionLabel || al.type)}</span>
                 </div>
               `).join("")}
             </div>
@@ -1318,25 +1399,24 @@
     },
 
     async updateLead(leadId, data) {
-      // Memory update
-      const idx = (state.allLeads || []).findIndex(l => l.id === leadId);
-      if (idx !== -1) {
-        Object.assign(state.allLeads[idx], data);
+      if (!hasActiveFirebaseCallables()) {
+        notify("Lead update requires authenticated server connection.", "error");
+        return;
       }
 
-      // Firestore update with explicit feedback
-      if (window._firebase?.db) {
-        try {
-          await window._firebase.db.collection("leads").doc(leadId).update(Object.assign({}, data, {
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-          }));
-          notify("Lead updated in Firestore", "success");
-        } catch (err) {
-          console.warn("[PackZen Persistence] Firestore lead update failed:", err.code || err.message);
-          notify(`⚠️ Firestore update rejected (${err.code || 'offline'}). Lead updated in session only.`, "warning");
+      try {
+        const fn = getCallable("adminUpdateLeadEcosystem");
+        const res = await fn(Object.assign({ leadId }, data));
+        const updated = (res && res.data && res.data.updated) || data;
+        const idx = (state.allLeads || []).findIndex(l => l.id === leadId);
+        if (idx !== -1) {
+          Object.assign(state.allLeads[idx], updated);
         }
-      } else {
-        notify("Lead updated in local session only (Firestore offline)", "warning");
+        notify("Lead updated via server transaction", "success");
+      } catch (err) {
+        console.warn("[PackZen Server] Lead update rejected:", err && (err.code || err.message));
+        notify(`⚠️ Server lead update rejected: ${err && err.message ? err.message : "Error"}`, "error");
+        return;
       }
 
       renderPipeline();
@@ -1400,71 +1480,65 @@
           return false;
         }
 
-        const newTech = {
-          id: "PZT-" + (100 + state.technicians.length + 1),
-          name,
-          phone,
-          email: "",
-          category,
-          services: category === "ac" ? ["AC installation", "AC servicing", "AC gas refill"] : ["Washing machine repair", "Refrigerator repair"],
-          locations: locations.length ? locations : ["Bangalore Urban"],
-          availability: "available",
-          experienceYrs: 3,
-          screeningStatus,
-          rateCard: { standardRate: 699, partnerPayout: payout },
-          payoutTerms: "Weekly Bank Transfer",
-          completedJobs: 0,
-          rating: 5.0,
-          complaints: 0,
-          isPrimary: false,
-          active: true,
-          persistence: "firestore"
-        };
-
-        // Try writing to Firestore partners collection
-        if (window._firebase?.db) {
-          try {
-            await window._firebase.db.collection("partners").doc(newTech.id).set(Object.assign({}, newTech, {
-              createdAt: firebase.firestore.FieldValue.serverTimestamp()
-            }));
-            newTech.persistence = "firestore";
-            notify("Technician partner saved to Firestore", "success");
-          } catch (err) {
-            console.warn("[PackZen Persistence] Firestore partner write failed:", err.code || err.message);
-            newTech.persistence = "local_fallback";
-            notify(`⚠️ Firestore write rejected (${err.code || 'rules'}). Technician saved to local session fallback only.`, "warning");
-          }
-        } else {
-          newTech.persistence = "local_fallback";
+        if (!hasActiveFirebaseCallables()) {
+          alert("Partner creation requires authenticated server session.");
+          return false;
         }
 
-        state.technicians.unshift(newTech);
-        saveLocal(STORAGE_KEYS.technicians, state.technicians);
-        renderHomeServices();
-        return true;
+        try {
+          const fn = getCallable("adminUpsertServicePartner");
+          const res = await fn({
+            name,
+            phone,
+            category,
+            locations: locations.length ? locations : ["Bangalore Urban"],
+            partnerPayout: payout,
+            screeningStatus
+          });
+          const savedPartner = (res && res.data && res.data.partner) || null;
+          if (savedPartner) {
+            state.technicians.unshift(savedPartner);
+            saveLocal(STORAGE_KEYS.technicians, state.technicians);
+          }
+          notify("Technician partner saved via server function", "success");
+          renderHomeServices();
+          return true;
+        } catch (err) {
+          console.warn("[PackZen Server] Partner save failed:", err && (err.code || err.message));
+          notify(`⚠️ Server rejected partner save: ${err && err.message ? err.message : "Error"}`, "error");
+          return false;
+        }
       });
     },
 
     async toggleTechnicianAvailability(techId) {
       const tech = state.technicians.find(t => t.id === techId);
       if (!tech) return;
-      tech.availability = tech.availability === "available" ? "busy" : (tech.availability === "busy" ? "off_duty" : "available");
-
-      if (window._firebase?.db) {
-        try {
-          await window._firebase.db.collection("partners").doc(techId).update({
-            availability: tech.availability,
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-          });
-        } catch (e) {}
+      const nextAvailability = tech.availability === "available" ? "busy" : (tech.availability === "busy" ? "off_duty" : "available");
+      if (!hasActiveFirebaseCallables()) {
+        notify("Partner availability update requires authenticated server session.", "error");
+        return;
       }
 
-      saveLocal(STORAGE_KEYS.technicians, state.technicians);
-      renderHomeServices();
+      try {
+        const fn = getCallable("adminUpsertServicePartner");
+        await fn({ partnerId: techId, availability: nextAvailability });
+        tech.availability = nextAvailability;
+        saveLocal(STORAGE_KEYS.technicians, state.technicians);
+        renderHomeServices();
+      } catch (err) {
+        notify(`⚠️ Availability update failed: ${err && err.message ? err.message : "Error"}`, "error");
+      }
     },
 
     async openAddProjectModal() {
       let isSubmitting = false;
+      const dCfg = (window.PackZenPricing && window.PackZenPricing.config && window.PackZenPricing.config.digital) || {};
+      const dStarter = dCfg.starter || 7999;
+      const dBiz = dCfg.business || 14999;
+      const dEcom = dCfg.ecommerce || 29999;
+      const advPct = dCfg.advancePercent || 50;
+      const fmtRs = (n) => "₹" + Number(n).toLocaleString("en-IN");
       showModal("Create PackZen Digital Project", `
         <div class="eco-form-group">
           <label class="eco-form-label">Business / Client Name *</label>
@@ -1481,9 +1555,9 @@
         <div class="eco-form-group">
           <label class="eco-form-label">Service Package *</label>
           <select id="pPkg" class="eco-form-select">
-            <option value="Starter Business Launch (₹7,999)">Starter Business Launch (₹7,999)</option>
-            <option value="Business Growth (₹14,999)" selected>Business Growth (₹14,999)</option>
-            <option value="Advanced / Custom (₹29,999)">Advanced / Custom (₹29,999)</option>
+            <option value="${esc("Starter Business Launch (" + fmtRs(dStarter) + ")")}" data-amount="${dStarter}">Starter Business Launch (${fmtRs(dStarter)})</option>
+            <option value="${esc("Business Growth (" + fmtRs(dBiz) + ")")}" data-amount="${dBiz}" selected>Business Growth (${fmtRs(dBiz)})</option>
+            <option value="${esc("Advanced / Custom (" + fmtRs(dEcom) + ")")}" data-amount="${dEcom}">Advanced / Custom (${fmtRs(dEcom)})</option>
           </select>
         </div>
         <div class="eco-form-group">
@@ -1496,7 +1570,7 @@
         </div>
         <div class="eco-form-group">
           <label class="eco-form-label">Advance Paid (₹)</label>
-          <input type="number" id="pAdv" class="eco-form-input" value="7500">
+          <input type="number" id="pAdv" class="eco-form-input" value="${Math.round(dBiz * (advPct / 100))}">
         </div>
       `, async () => {
         if (isSubmitting) return false;
@@ -1504,7 +1578,9 @@
         const bizName = $("pBizName").value.trim();
         const contact = $("pContact").value.trim();
         const email = $("pEmail").value.trim();
-        const pkg = $("pPkg").value;
+        const pkgSel = $("pPkg");
+        const pkg = pkgSel.value;
+        const selOpt = pkgSel.options[pkgSel.selectedIndex];
         const scope = $("pScope").value.trim();
         const exclusions = $("pExcl").value.trim();
         const advance = num($("pAdv").value);
@@ -1515,7 +1591,7 @@
         }
 
         isSubmitting = true;
-        const totalAmt = pkg.includes("7,999") ? 7999 : (pkg.includes("14,999") ? 14999 : 29999);
+        const totalAmt = Number(selOpt && selOpt.dataset && selOpt.dataset.amount) || (pkg.includes("7,999") ? dStarter : (pkg.includes("14,999") ? dBiz : dEcom));
         const contactPerson = contact.split("·")[0]?.trim() || contact;
         const phone = contact.split("·")[1]?.trim() || "";
         const suggestedId = "PZD-2026-" + String(state.projects.length + 1).padStart(3, "0");
@@ -1750,40 +1826,49 @@
         return { ok: false, duplicate: true };
       }
 
-      const tx = {
-        id: "TXN-" + String(state.ledger.length + 1).padStart(3, "0"),
-        date: today,
-        division: txData.division || "overhead",
-        refId,
-        type: txData.type || "collection",
-        subcat: txData.subcat || "payment",
-        desc: txData.desc || "Recorded transaction",
-        amount,
-        persistence: "firestore"
-      };
-
-      // Try writing to Firestore ledger collection
-      if (window._firebase?.db) {
-        try {
-          await window._firebase.db.collection("ledger").doc(tx.id).set(Object.assign({}, tx, {
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
-          }));
-          tx.persistence = "firestore";
-          notify("Ledger transaction saved to Firestore", "success");
-        } catch (err) {
-          console.warn("[PackZen Persistence] Firestore ledger write failed:", err.code || err.message);
-          tx.persistence = "local_fallback";
-          notify(`⚠️ Firestore write rejected (${err.code || 'rules'}). Transaction saved to local session fallback only.`, "warning");
-        }
-      } else {
-        tx.persistence = "local_fallback";
+      if (!hasActiveFirebaseCallables()) {
+        notify("Ledger writes require an authenticated server connection.", "error");
+        return { ok: false, error: "SERVER_REQUIRED" };
       }
 
-      state.ledger.unshift(tx);
-      saveLocal(STORAGE_KEYS.ledger, state.ledger);
-      renderLedger();
-      renderOverviewKPIs();
-      return { ok: true, tx };
+      try {
+        const fn = getCallable("adminRecordLedgerEntry");
+        const res = await fn({
+          date: today,
+          division: txData.division || "overhead",
+          refId,
+          type: txData.type || "collection",
+          subcat: txData.subcat || "payment",
+          desc: txData.desc || "Recorded transaction",
+          amount
+        });
+        const out = (res && res.data) || {};
+        if (out.duplicate) {
+          notify(`Duplicate transaction prevented: ${refId} for ₹${amount} was already recorded today.`, "warning");
+          return { ok: false, duplicate: true };
+        }
+        const tx = out.tx || {
+          id: "TXN-" + String(state.ledger.length + 1).padStart(3, "0"),
+          date: today,
+          division: txData.division || "overhead",
+          refId,
+          type: txData.type || "collection",
+          subcat: txData.subcat || "payment",
+          desc: txData.desc || "Recorded transaction",
+          amount,
+          persistence: "firestore"
+        };
+        state.ledger.unshift(tx);
+        saveLocal(STORAGE_KEYS.ledger, state.ledger);
+        notify("Ledger transaction recorded on server", "success");
+        renderLedger();
+        renderOverviewKPIs();
+        return { ok: true, tx };
+      } catch (err) {
+        console.warn("[PackZen Server] Ledger write rejected:", err && (err.code || err.message));
+        notify(`⚠️ Ledger write rejected: ${err && err.message ? err.message : "Error"}`, "error");
+        return { ok: false, error: err && err.message };
+      }
     },
 
     openAddLedgerModal() {
@@ -1877,43 +1962,34 @@
           return false;
         }
 
-        const newProspect = {
-          id: "PR-" + String(state.prospects.length + 1).padStart(2, "0"),
-          businessName: bName,
-          locality: loc,
-          phone: contact.split("·")[1]?.trim() || "",
-          contactPerson: contact.split("·")[0]?.trim() || "",
-          category: cat,
-          website: "None identified",
-          stage: "Identified",
-          opportunity: opp,
-          nextAction: "Initial outreach",
-          nextActionDate: todayStr(),
-          notes: "Added from Bangalore outreach research.",
-          persistence: "firestore"
-        };
-
-        // Try writing to Firestore prospects collection
-        if (window._firebase?.db) {
-          try {
-            await window._firebase.db.collection("prospects").doc(newProspect.id).set(Object.assign({}, newProspect, {
-              createdAt: firebase.firestore.FieldValue.serverTimestamp()
-            }));
-            newProspect.persistence = "firestore";
-            notify("Prospect saved to Firestore", "success");
-          } catch (err) {
-            console.warn("[PackZen Persistence] Firestore prospect write failed:", err.code || err.message);
-            newProspect.persistence = "local_fallback";
-            notify(`⚠️ Firestore write rejected (${err.code || 'rules'}). Saved to local session fallback only.`, "warning");
-          }
-        } else {
-          newProspect.persistence = "local_fallback";
+        if (!hasActiveFirebaseCallables()) {
+          alert("Saving prospects requires an authenticated server connection.");
+          return false;
         }
 
-        state.prospects.unshift(newProspect);
-        saveLocal(STORAGE_KEYS.prospects, state.prospects);
-        renderProspects();
-        return true;
+        try {
+          const fn = getCallable("adminAddProspect");
+          const res = await fn({
+            businessName: bName,
+            locality: loc,
+            phone: contact.split("·")[1]?.trim() || "",
+            contactPerson: contact.split("·")[0]?.trim() || "",
+            category: cat,
+            opportunity: opp
+          });
+          const newProspect = (res && res.data && res.data.prospect) || null;
+          if (newProspect) {
+            state.prospects.unshift(newProspect);
+            saveLocal(STORAGE_KEYS.prospects, state.prospects);
+          }
+          notify("Prospect saved via server function", "success");
+          renderProspects();
+          return true;
+        } catch (err) {
+          console.warn("[PackZen Server] Prospect save failed:", err && (err.code || err.message));
+          notify(`⚠️ Server rejected prospect: ${err && err.message ? err.message : "Error"}`, "error");
+          return false;
+        }
       });
     },
 
@@ -2192,20 +2268,27 @@
     renderAnalyticsBI() {
       const container = $("sectionAnalytics");
       if (!container) return;
+      refreshServerAnalytics(false);
 
+      const srv = state.serverAnalytics;
       const bookings = window.allBookings || [];
       const leads = state.allLeads || window._leads || [];
-      const ledger = state.ledger || [];
+      const srvFin = srv && srv.actuals && srv.actuals.financials;
+      const srvForecasts = srv && srv.forecasts;
+      const srvRetention = srv && srv.calculatedMetrics && srv.calculatedMetrics.retention;
+      const srvConv = srv && srv.calculatedMetrics && srv.calculatedMetrics.conversionByDivision;
 
-      // Calculate 3-division totals
-      const logBookings = bookings.filter(b => !b.serviceCategory || b.serviceCategory === "moving");
-      const hsBookings = bookings.filter(b => b.serviceCategory === "home_services" || b.serviceCategory === "appliance");
+      // Calculate 3-division totals from loaded snapshots (reconciled with authoritative server BI below)
+      const logBookings = bookings.filter(b => (!b.serviceCategory || b.serviceCategory === "moving") && b.bookingType !== "service" && b.bookingType !== "parcel");
+      const hsBookings = bookings.filter(b => b.serviceCategory === "home_services" || b.serviceCategory === "appliance" || b.bookingType === "service");
       const digProjects = state.projects || [];
 
       const logRev = logBookings.reduce((s, b) => s + num(b.total), 0);
       const hsRev = hsBookings.reduce((s, b) => s + num(b.total), 0);
-      const digRev = digProjects.reduce((s, p) => s + num(p.totalAmount), 0);
+      const digRev = digProjects.reduce((s, p) => s + num(p.amount != null ? p.amount : p.totalAmount), 0);
       const totalRev = logRev + hsRev + digRev;
+      const projected30d = srvForecasts ? num(srvForecasts.projected30DayCollections) : 0;
+      const weightedPipeline = srvForecasts ? num(srvForecasts.weightedPipelineValue) : 0;
 
       let biCard = $("pzEcoAnalyticsBI");
       if (!biCard) {
@@ -2219,6 +2302,7 @@
       biCard.innerHTML = `
         <div class="table-hdr">
           <div class="table-title">📈 Unified Multi-Division Business Intelligence (PackZen 3.0)</div>
+          <button class="eco-btn eco-btn-secondary" style="padding:4px 10px;font-size:0.75rem;" onclick="pzEco.syncServerBI(true)">🔄 Sync Server BI</button>
         </div>
         <div style="padding:16px;">
           <!-- 3-Division Breakdown -->
@@ -2226,45 +2310,59 @@
             <div style="padding:12px;border-radius:8px;background:rgba(31,157,92,0.06);border:1px solid rgba(31,157,92,0.2);">
               <div style="font-size:0.8rem;color:var(--muted,#6B7D74);">📦 Logistics Revenue</div>
               <div style="font-size:1.3rem;font-weight:700;color:#1F9D5C;">${rup(logRev)}</div>
-              <div style="font-size:0.75rem;margin-top:2px;">${logBookings.length} total moves · Avg: ${logBookings.length > 0 ? rup(logRev / logBookings.length) : '₹0'}</div>
+              <div style="font-size:0.75rem;margin-top:2px;">${logBookings.length} total moves · Avg: ${logBookings.length > 0 ? rup(logRev / logBookings.length) : '₹0'}${srvConv && srvConv.logistics ? ` · Conv: ${srvConv.logistics.conversionRate}%` : ''}</div>
             </div>
 
             <div style="padding:12px;border-radius:8px;background:rgba(2,132,199,0.06);border:1px solid rgba(2,132,199,0.2);">
               <div style="font-size:0.8rem;color:var(--muted,#6B7D74);">❄️ Home Services Revenue</div>
               <div style="font-size:1.3rem;font-weight:700;color:#0284c7;">${rup(hsRev)}</div>
-              <div style="font-size:0.75rem;margin-top:2px;">${hsBookings.length} completed services · Avg: ${hsBookings.length > 0 ? rup(hsRev / hsBookings.length) : '₹0'}</div>
+              <div style="font-size:0.75rem;margin-top:2px;">${hsBookings.length} completed services · Avg: ${hsBookings.length > 0 ? rup(hsRev / hsBookings.length) : '₹0'}${srvConv && srvConv.home_services ? ` · Conv: ${srvConv.home_services.conversionRate}%` : ''}</div>
             </div>
 
             <div style="padding:12px;border-radius:8px;background:rgba(99,102,241,0.06);border:1px solid rgba(99,102,241,0.2);">
               <div style="font-size:0.8rem;color:var(--muted,#6B7D74);">💻 Digital Projects Contracted</div>
               <div style="font-size:1.3rem;font-weight:700;color:#6366f1;">${rup(digRev)}</div>
-              <div style="font-size:0.75rem;margin-top:2px;">${digProjects.length} clients · Avg: ${digProjects.length > 0 ? rup(digRev / digProjects.length) : '₹0'}</div>
+              <div style="font-size:0.75rem;margin-top:2px;">${digProjects.length} clients · Avg: ${digProjects.length > 0 ? rup(digRev / digProjects.length) : '₹0'}${srvConv && srvConv.digital ? ` · Conv: ${srvConv.digital.conversionRate}%` : ''}</div>
             </div>
           </div>
 
-          <!-- Unit Economics & Forecasting -->
+          <!-- Authoritative Server Unit Economics & Forecasting -->
           <div style="background:var(--surface2,#f8fafc);padding:14px;border-radius:8px;margin-bottom:14px;">
-            <div style="font-weight:700;font-size:0.9rem;margin-bottom:6px;">📊 Explainable 30-Day Financial Forecast</div>
+            <div style="font-weight:700;font-size:0.9rem;margin-bottom:6px;">📊 Explainable 30-Day Server Financial Forecast</div>
             <p style="font-size:0.8rem;color:var(--muted,#6B7D74);margin:0 0 10px;">
-              Transparent formula based on recent daily velocity run-rate and historical division-weighted conversion.
+              ${srv ? "Computed authoritatively by adminGetAnalyticsReport from actual ledger velocity & division conversion." : "Awaiting server analytics sync — displaying recorded totals only (no synthetic forecasts)."}
             </p>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;">
               <div>
-                <div style="font-size:0.75rem;color:var(--muted,#6B7D74);">All-Division Gross Revenue</div>
+                <div style="font-size:0.75rem;color:var(--muted,#6B7D74);">All-Division Booked Revenue</div>
                 <div style="font-size:1.1rem;font-weight:700;">${rup(totalRev)}</div>
               </div>
               <div>
-                <div style="font-size:0.75rem;color:var(--muted,#6B7D74);">Inbound Qualified Pipeline</div>
-                <div style="font-size:1.1rem;font-weight:700;color:#0284c7;">${leads.filter(l => ["qualified", "quoted"].includes(l.status)).length} open leads</div>
+                <div style="font-size:0.75rem;color:var(--muted,#6B7D74);">Server Verified Net Collections</div>
+                <div style="font-size:1.1rem;font-weight:700;color:#059669;">${srvFin ? rup(srvFin.netCollections) : "Syncing…"}</div>
               </div>
               <div>
-                <div style="font-size:0.75rem;color:var(--muted,#6B7D74);">Estimated 30-Day Run Rate</div>
-                <div style="font-size:1.1rem;font-weight:700;color:#059669;">${rup(Math.round(totalRev > 0 ? (totalRev / 3) : 50000))}</div>
+                <div style="font-size:0.75rem;color:var(--muted,#6B7D74);">Inbound Qualified Pipeline</div>
+                <div style="font-size:1.1rem;font-weight:700;color:#0284c7;">${leads.filter(l => ["qualified", "quoted"].includes(l.status)).length} open leads${srv ? ` (${rup(weightedPipeline)} wtd)` : ""}</div>
+              </div>
+              <div>
+                <div style="font-size:0.75rem;color:var(--muted,#6B7D74);">Server 30-Day Run Rate</div>
+                <div style="font-size:1.1rem;font-weight:700;color:#059669;">${srv ? rup(projected30d) : "—"}</div>
+              </div>
+              <div>
+                <div style="font-size:0.75rem;color:var(--muted,#6B7D74);">Repeat Customer Rate</div>
+                <div style="font-size:1.1rem;font-weight:700;">${srvRetention ? `${srvRetention.repeatCustomerRate}%` : "—"}</div>
               </div>
             </div>
           </div>
         </div>
       `;
+    },
+
+    async syncServerBI(force = true) {
+      await Promise.all([refreshServerOverview(force), refreshServerAnalytics(force)]);
+      renderOwner();
+      renderAnalyticsBI();
     },
 
     // Lifecycle render entry points
@@ -2277,6 +2375,11 @@
     renderOverviewKPIs,
 
     init() {
+      // Wait for verified admin auth before opening restricted Firestore listeners
+      if (!window.adminUser && !(window._firebase && window._firebase.auth && window._firebase.auth.currentUser)) {
+        return;
+      }
+      if (state.activeUnsubscribers.length) return;
       // Connect to live Firestore collections when authenticated
       if (window._firebase?.db) {
         state.firestoreAvailable = true;

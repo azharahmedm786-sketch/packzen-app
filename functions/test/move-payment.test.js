@@ -259,11 +259,21 @@ test("security: internal errors are generic to the client", async () => {
   const q = await mp.handleCreateOrder(req("tokA", orderBody()), e.createDeps);
   assert.strictEqual(q.status, 400); assert.ok(!JSON.stringify(q.body).includes("hacked"));
 });
-test("security: index.js no longer logs request bodies or returns err.message from payment endpoints", () => {
+test("security: index.js exposes server-controlled pricing config and never logs request bodies or returns err.message from payment endpoints", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "index.js"), "utf8");
   const a = src.indexOf("exports.createRazorpayOrder"), z = src.indexOf("// Notification system");
   const block = src.slice(a, z);
   assert.ok(!/req\.body/.test(block)); assert.ok(!/err\.message/.test(block)); assert.ok(block.includes("handleVerifyPayment"));
+  assert.ok(src.includes("exports.getPublicPricingConfig") && src.includes("applyPaymentConfig"));
+});
+test("pricing: PackZen 3.0 default token advance is 15% in engine and UI", () => {
+  assert.strictEqual(PackZenPricing.config.payment.advancePercent, 15);
+  const sample = PackZenPricing.calculateQuote({ pickup: "Indiranagar", drop: "Koramangala", km: 10, vehicleId: "tata_ace", furniture: { sofaCheck: 1 }, cartonQty: 5, pickupFloor: 0, dropFloor: 0, liftAvailable: false, packingService: false, acCount: 0, needCarpenter: false, needElectrician: false });
+  assert.strictEqual(sample.paymentOptions.advancePercent, 15);
+  assert.strictEqual(sample.paymentOptions.advanceAmount, Math.round(sample.paymentOptions.grandTotal * 0.15));
+  assert.strictEqual(sample.paymentOptions.atDropAmount, sample.paymentOptions.grandTotal - sample.paymentOptions.advanceAmount);
+  const html = fs.readFileSync(path.join(__dirname, "..", "..", "public", "index.html"), "utf8");
+  assert.ok(html.includes("Advance (15%)") && html.includes("15% now, rest on moving day") && !html.includes("Advance (10%)"));
 });
 
 /* UI (static + shared reader logic) */

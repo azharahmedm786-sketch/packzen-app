@@ -28,6 +28,15 @@ let uploadedPhotos = [];
 let selectedMoveType = null;
 let resetFlowPhone = "";
 let otpTimerInterval = null;
+
+// Capture Partner referral attribution immediately on landing (?partnerRef= or ?partnerId=)
+(function capturePartnerRefOnLoad() {
+  try {
+    const sp = new URLSearchParams(window.location.search);
+    const pr = sp.get("partnerRef") || sp.get("partnerId");
+    if (pr) localStorage.setItem("pz_partner_ref", pr.trim().toUpperCase().slice(0, 40));
+  } catch (_) {}
+})();
 let isLocating = false;
 let geoLocationRetryCount = 0;
 const MAX_GEO_RETRIES = 2;
@@ -449,13 +458,13 @@ return `<div class="fc-qty-card" id="card-${item.id}" data-item-id="${item.id}">
     </div>
     <div class="fc-category-items" id="cat-carton" style="display:flex">
       <div class="carton-box-row">
-<span class="carton-label">How many carton boxes?</span>
+<span class="carton-label">How many carton boxes (1.5 × 2 ft)?</span>
 <div class="carton-qty-wrap">
           <button class="qty-btn" data-carton-action="minus">−</button>
           <input type="number" id="cartonQty" value="0" min="0" max="50" class="fc-qty" onchange="calculateQuote(true)">
           <button class="qty-btn" data-carton-action="plus">+</button>
         </div>
-        <span class="carton-price-note">₹${window.PackZenPricing?.config?.cartons?.pricePerBox || 50} per box</span>
+        <span class="carton-price-note">Carton <span data-pz-price="cartonBox.pricePerBox" data-pz-suffix="/box">₹${window.PackZenPricing?.config?.cartonBox?.pricePerBox || 60}/box</span> with Packing Packages (or <span data-pz-price="packagingTiers.basic.ratePerUnit" data-pz-suffix="/unit">₹${window.PackZenPricing?.config?.packagingTiers?.basic?.ratePerUnit || 20}/unit</span> volume mode)</span>
       </div>
     </div>
   </div>`;
@@ -726,6 +735,17 @@ function syncQuoteSummary() {
 
     showRow("qsumPackingRow", b.packingCharge > 0);
     set("qsumPackingCharge", rupee(b.packingCharge));
+    const pkgDetailBox = document.getElementById("qsumPackingBreakdown");
+    if (pkgDetailBox) {
+      const hasPkgMode = !!(b.packingBasePrice > 0);
+      pkgDetailBox.style.display = hasPkgMode ? "block" : "none";
+      if (hasPkgMode) {
+        set("qsumPkgBase", rupee(b.packingBasePrice));
+        set("qsumPkgCartons", rupee(b.packingCartonCharge));
+        set("qsumPkgSubtotal", rupee(b.packingTaxableSubtotal));
+        set("qsumPkgGst", b.gstEnabled && b.gstPercent > 0 ? `${rupee(b.packingTaxAmount)} (${b.gstPercent}%)` : "₹0 (per Admin GST setting)");
+      }
+    }
 
     const other = (b.specializedTradeCharges || 0) + (b.waitingCharge || 0) + (b.longCarryCharge || 0) + (b.passThroughExpenses || 0);
     showRow("qsumOtherRow", other > 0);
@@ -740,7 +760,9 @@ function syncQuoteSummary() {
     set("qsumSaveAmt", rupee(discount));
 
     set("qsumGrandTotal", rupee(b.grandTotal));
-    set("qsumAdvance", rupee(q.paymentOptions?.advanceAmount));
+    const resolvedOpts = _resolvePaymentOptions(q.paymentOptions);
+    set("qsumAdvance", rupee(resolvedOpts?.advanceAmount));
+    _syncPaymentRateLabels(resolvedOpts?.advancePercent);
   } else {
     ["qsumBaseFare","qsumDistanceCharge","qsumFloorCharge","qsumLoadingCharge","qsumPackingCharge","qsumOtherCharge","qsumGrandTotal","qsumAdvance"]
       .forEach(id => set(id, "₹0"));
@@ -748,7 +770,23 @@ function syncQuoteSummary() {
     const savePill = document.getElementById("qsumSavePill");
     if (savePill) savePill.style.display = "none";
   }
+  const manualHint = document.getElementById("packingManualHint");
+  if (manualHint) {
+    if (q && q.requiresManualQuote) {
+      manualHint.style.display = "block";
+      manualHint.textContent = q.manualQuoteMessage || "Custom manual assessment required (>10 items or heavy/fragile items). Request a manual quote or choose Full-House Volume Estimate.";
+    } else {
+      manualHint.style.display = "none";
+    }
+  }
 }
+
+function togglePackingMethodBox() {
+  const box = document.getElementById("packingOptionsBox");
+  const chk = document.getElementById("packingService");
+  if (box) box.style.display = chk && chk.checked ? "block" : "none";
+}
+window.togglePackingMethodBox = togglePackingMethodBox;
 
 function autoFillCustomerDetails() {
   if (!currentUser || !window._firebase) return;
@@ -1309,6 +1347,10 @@ function buildQuoteRawPayload(km) {
     dropFloor: parseInt(document.getElementById("dropFloor")?.value || "0", 10),
     liftAvailable: !!document.getElementById("liftAvailable")?.checked,
     packingService: !!document.getElementById("packingService")?.checked,
+    packingMethod: document.getElementById("packingMethod")?.value || "",
+    packingItemsCount: parseInt(document.getElementById("packingItemsCount")?.value || "0", 10) || undefined,
+    packingHeavyOrOversized: !!document.getElementById("packingHeavyOrOversized")?.checked,
+    packingFragileSpecial: !!document.getElementById("packingFragileSpecial")?.checked,
     extraHelpers: parseInt(document.getElementById("extraHelpers")?.value || "0", 10),
     // priced moving-day extras (same engine prices on the server)
     acCount: parseInt(document.getElementById("acCount")?.value || "0", 10),
@@ -1464,7 +1506,7 @@ function updatePriceDisplay() {
   // Payment options come from v2 engine if available, otherwise compute locally
   let paymentOpts;
   if (window._lastQuoteResult?.paymentOptions) {
-    paymentOpts = window._lastQuoteResult.paymentOptions;
+    paymentOpts = _resolvePaymentOptions(window._lastQuoteResult.paymentOptions);
     // _lastQuoteResult.finalTotal already has promo baked in via v2
 const discounted = paymentOpts.grandTotal;
     priceEl.textContent = "₹" + discounted.toLocaleString("en-IN");
@@ -1480,7 +1522,7 @@ const discounted = paymentOpts.grandTotal;
   } else {
     // Fallback if v2 result not yet available
     const discounted = Math.max(lastCalculatedTotal - promoDiscount, 0);
-    const fullAmt = Math.max(discounted - 200, 0);
+    const fullAmt = Math.max(discounted - _activeFullDiscount(), 0);
     const advanceAmt = Math.round(discounted * _advanceRate());
     priceEl.textContent = "₹" + discounted.toLocaleString("en-IN");
     if (advanceEl) advanceEl.textContent = "₹" + advanceAmt.toLocaleString("en-IN");
@@ -1499,7 +1541,7 @@ function syncPayOnlineButton(total, advanceAmt, fullAmt) {
   const btn = document.getElementById("btnPayOnline");
   if (!btn) return;
   if (selectedPayment === "advance") btn.innerHTML = `💳 Pay Advance ₹${advanceAmt.toLocaleString("en-IN")}`;
-  else if (selectedPayment === "full") btn.innerHTML = `💳 Pay Full ₹${fullAmt.toLocaleString("en-IN")} (Save ₹${window.PackZenPricing?.config?.payment?.fullPaymentDiscount || 200})`;
+  else if (selectedPayment === "full") btn.innerHTML = `💳 Pay Full ₹${fullAmt.toLocaleString("en-IN")} (Save ₹${_activeFullDiscount()})`;
   else btn.innerHTML = `💳 Pay Online`;
   btn.style.display = (selectedPayment === "at_drop") ? "none" : "";
 }
@@ -1516,17 +1558,17 @@ function selectPayment(type) {
   const selected = document.getElementById(map[type]);
   if (selected) selected.classList.add("selected");
 
-  // Derive amounts — prefer v2 result
+  // Derive amounts — prefer v2 result synced with server config
   let discounted, advanceAmt, fullAmt;
   if (window._lastQuoteResult?.paymentOptions) {
-    const opts = window._lastQuoteResult.paymentOptions;
+    const opts = _resolvePaymentOptions(window._lastQuoteResult.paymentOptions);
    discounted = opts.grandTotal;
     advanceAmt = opts.advanceAmount;
     fullAmt    = opts.fullOnlineAmount;
   } else {
     discounted = Math.max(lastCalculatedTotal - promoDiscount, 0);
     advanceAmt = Math.round(discounted * _advanceRate());
-    fullAmt    = Math.max(discounted - 200, 0);
+    fullAmt    = Math.max(discounted - _activeFullDiscount(), 0);
   }
 
   const payBtn = document.getElementById("btnPayOnline");
@@ -1567,23 +1609,85 @@ PAYMENT AMOUNT HELPERS
 Returns the correct amount to charge based on selectedPayment.
 Always derived from v2 engine result.
 ============================================ */
-// Single source of truth for the advance rate used in fallback paths —
-// reads the engine's own config instead of a hardcoded literal, so this
-// can never silently drift out of sync with pricing-engine-v2.js again.
+// Single source of truth for the advance rate and full-pay discount — reads
+// server-synced system_config/pricing when loaded, falling back to pricing-engine-v2.js.
+function _activeAdvancePercent() {
+  const srv = Number(window._serverPaymentConfig?.advancePercent);
+  if (Number.isFinite(srv) && srv >= 1 && srv <= 100) return srv;
+  return window.PackZenPricing?.config?.payment?.advancePercent ?? 15;
+}
+function _activeFullDiscount() {
+  const srv = Number(window._serverPaymentConfig?.fullPaymentDiscount);
+  if (Number.isFinite(srv) && srv >= 0) return srv;
+  return window.PackZenPricing?.config?.payment?.fullPaymentDiscount ?? 200;
+}
 function _advanceRate() {
-  return (window.PackZenPricing?.config?.payment?.advancePercent ?? 10) / 100;
+  return _activeAdvancePercent() / 100;
+}
+function _resolvePaymentOptions(opts) {
+  if (!opts) return null;
+  const grandTotal = Number(opts.grandTotal) || 0;
+  const advPct = _activeAdvancePercent();
+  const fullDisc = _activeFullDiscount();
+  const advanceAmount = Math.round(grandTotal * (advPct / 100));
+  const fullOnlineAmount = Math.max(grandTotal - fullDisc, 0);
+  return Object.assign({}, opts, {
+    advancePercent: advPct,
+    advanceAmount,
+    fullOnlineAmount,
+    atDropAmount: grandTotal - advanceAmount
+  });
+}
+function _syncPaymentRateLabels(pctOverride) {
+  if (typeof document === "undefined") return;
+  const pct = Number(pctOverride) || _activeAdvancePercent();
+  const noteEl = document.getElementById("advanceNoteText") || document.querySelector(".advance-note");
+  if (noteEl) noteEl.textContent = `· ${pct}% now, rest on moving day`;
+  const poNote = document.getElementById("optAdvanceNote") || document.querySelector("#optAdvance .po-note");
+  if (poNote) poNote.textContent = `${pct}% now · rest on day`;
+  const sumLbl = document.getElementById("qsumAdvanceLabel");
+  if (sumLbl) sumLbl.textContent = `Advance (${pct}%)`;
+}
+function _initServerPaymentConfig() {
+  if (typeof window === "undefined") return;
+  _syncPaymentRateLabels(_activeAdvancePercent());
+  try {
+    const fnUrl = window.PackZenEnv && typeof window.PackZenEnv.getFunctionUrl === "function"
+      ? window.PackZenEnv.getFunctionUrl("getPublicPricingConfig")
+      : null;
+    if (!fnUrl || typeof fetch !== "function") return;
+    fetch(fnUrl, { method: "GET" })
+      .then((res) => (res && res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || !data.ok || !data.payment) return;
+        const adv = Number(data.payment.advancePercent);
+        const disc = Number(data.payment.fullPaymentDiscount);
+        if (!Number.isFinite(adv) || adv < 5 || adv > 50) return;
+        window._serverPaymentConfig = {
+          advancePercent: Math.round(adv),
+          fullPaymentDiscount: Number.isFinite(disc) && disc >= 0 ? Math.round(disc) : _activeFullDiscount()
+        };
+        _syncPaymentRateLabels(window._serverPaymentConfig.advancePercent);
+        if (typeof updatePriceDisplay === "function") updatePriceDisplay();
+      })
+      .catch(() => {});
+  } catch (e) {}
+}
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", _initServerPaymentConfig);
+  else _initServerPaymentConfig();
 }
 
 function _getPayAmount() {
   if (window._lastQuoteResult?.paymentOptions) {
-    const opts = window._lastQuoteResult.paymentOptions;
+    const opts = _resolvePaymentOptions(window._lastQuoteResult.paymentOptions);
     if (selectedPayment === "full")    return Math.max(opts.fullOnlineAmount, 500);
 if (selectedPayment === "advance") return Math.max(opts.advanceAmount, 199);
     return opts.grandTotal;
   }
   // Fallback
   const discounted = Math.max(lastCalculatedTotal - promoDiscount, 0);
-  if (selectedPayment === "full")    return Math.max(discounted - 200, 500);
+  if (selectedPayment === "full")    return Math.max(discounted - _activeFullDiscount(), 500);
   if (selectedPayment === "advance") return Math.max(Math.round(discounted * _advanceRate()), 199);
   return discounted;
 }
@@ -1616,7 +1720,16 @@ async function startPayment() {
   if (!phone || !/^\d{10}$/.test(phone)) { showToast("⚠️ Please enter a valid 10-digit phone number."); isProcessingPayment = false; if (payBtn) { payBtn.disabled = false; payBtn.innerText = "Pay Now"; } return; }
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showToast("⚠️ Please enter a valid email address."); isProcessingPayment = false; if (payBtn) { payBtn.disabled = false; payBtn.innerText = "Pay Now"; } return; }
   if (lastCalculatedTotal === 0) { showToast("⚠️ Price not calculated yet."); isProcessingPayment = false; if (payBtn) { payBtn.disabled = false; payBtn.innerText = "Pay Now"; } return; }
-  if (!RAZORPAY_KEY) { showToast("⚠️ Payment not configured."); isProcessingPayment = false; if (payBtn) { payBtn.disabled = false; payBtn.innerText = "Pay Now"; } return; }
+  const rzpValidation = window.PackZenEnv && typeof window.PackZenEnv.validateRazorpayCheckout === "function"
+    ? window.PackZenEnv.validateRazorpayCheckout()
+    : { ok: !!RAZORPAY_KEY, key: RAZORPAY_KEY, error: "⚠️ Payment not configured." };
+  if (!rzpValidation.ok || !rzpValidation.key) {
+    showToast(rzpValidation.error || "⚠️ Payment not configured.");
+    isProcessingPayment = false;
+    if (payBtn) { payBtn.disabled = false; payBtn.innerText = "Pay Now"; }
+    return;
+  }
+  const effectiveRazorpayKey = rzpValidation.key;
 
   if (selectedPayment === "at_drop") { bookWithoutPayment(); isProcessingPayment = false; if (payBtn) { payBtn.disabled = false; payBtn.innerText = "Pay Now"; } return; }
 
@@ -1672,7 +1785,7 @@ async function startPayment() {
 
   try {
     const rzp = new Razorpay({
-      key: RAZORPAY_KEY, amount: order.amount, currency: order.currency, order_id: order.orderId,
+      key: effectiveRazorpayKey, amount: order.amount, currency: order.currency, order_id: order.orderId,
       name: "PackZen Packers & Movers", description: selectedPayment === "full" ? "Full Payment" : "Advance Payment",
       prefill: { name, contact: phone }, theme: { color: "#ea580c" },
       handler: async function (response) {
@@ -1736,7 +1849,11 @@ async function startPayment() {
 /* ============================================
 MOVE PAYMENT — AUTH + CONFIRMATION HELPERS (Phase 1)
 ============================================ */
-const MOVE_PAYMENT_API = (window.PackZenEnv && window.PackZenEnv.getFunctionsBaseUrl()) || "https://asia-south1-packzen-e7539.cloudfunctions.net"; // packzenblr.in production endpoint
+function _resolveMovePaymentApi() {
+  return (window.PackZenEnv && typeof window.PackZenEnv.getFunctionsBaseUrl === "function" && window.PackZenEnv.getFunctionsBaseUrl()) ||
+    (window.ENV && window.ENV.FUNCTIONS_BASE_URL) || null;
+}
+const MOVE_PAYMENT_API = _resolveMovePaymentApi();
 
 function _newPaymentRequestId() {
   try {
@@ -1767,6 +1884,8 @@ function _withTimeout(promise, ms, code) {
 // never stored by this code. Every step is time-bounded so a stalled network
 // or cold start can never leave the payment UI busy forever.
 async function _authedPaymentPost(path, body) {
+  const apiBase = MOVE_PAYMENT_API || _resolveMovePaymentApi();
+  if (!apiBase) return { status: 503, data: { success: false, code: "env_unavailable", error: "Payment service unavailable in this environment." } };
   const user = (window._firebase && window._firebase.auth && window._firebase.auth.currentUser) || currentUser;
   if (!user || typeof user.getIdToken !== "function") return { status: 401, data: { success: false, code: "unauthenticated" } };
   const send = async (forceRefresh) => {
@@ -1774,7 +1893,7 @@ async function _authedPaymentPost(path, body) {
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), PAYMENT_REQUEST_TIMEOUT_MS) : null;
     try {
-      return await fetch(MOVE_PAYMENT_API + path, {
+      return await fetch(apiBase + path, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
         body: JSON.stringify(body),
@@ -1902,6 +2021,7 @@ function _showPaymentPendingNotice(paymentId) {
 NOTIFY OWNER
 ============================================ */
 function notifyOwner(bookingRef, name, phone, pickup, drop, date, total, paymentType, source) {
+  if (!window.PackZenEnv || typeof window.PackZenEnv.getEnvironment !== "function" || window.PackZenEnv.getEnvironment() !== "production") return;
   const payLbl = paymentType === "pay_later" ? "Cash on delivery" : paymentType === "full" ? "Paid Full" : "Advance Paid";
   const emoji = source === "whatsapp" ? "💬" : source === "payment" ? "💳" : "📋";
   const msg = `${emoji} New Booking Alert — PackZen 🚚\n\nID: ${bookingRef}\nName: ${name}\nPhone: +91 ${phone}\nPickup: ${pickup}\nDrop: ${drop}\nDate: ${date || "To be confirmed"}\nAmount: ₹${Number(total).toLocaleString("en-IN")}\nPayment: ${payLbl}`;
@@ -1986,7 +2106,13 @@ function bookWithoutPayment() {
     paymentType: "pay_later",
     source: "direct",
     isIntercity: !!isIntercityMove,
-    photos: uploadedPhotos.slice(0, 3)
+    photos: uploadedPhotos.slice(0, 3),
+    partnerRef: (function () {
+      try {
+        const sp = new URLSearchParams(window.location.search);
+        return (sp.get("partnerRef") || sp.get("partnerId") || localStorage.getItem("pz_partner_ref") || "").trim().toUpperCase().slice(0, 40);
+      } catch (_) { return ""; }
+    })()
   };
 
   confirmPayLater(bookingDetails, window._lastQuoteRawInput);
@@ -2781,25 +2907,30 @@ function updateTrackingUI(b) {
     completedRow.style.display = "none";
   }
 
-  const order = ["confirmed","assigned","en_route","arrived","loading","transit","delivered","unloading","completed"];
+  const stepMap = {
+    pending: 0, confirmed: 0, assigned: 1, en_route: 2, arrived: 3,
+    packing: 4, loading: 4, transit: 5, unloading: 7, delivered: 8, completed: 8
+  };
   const icons = ["✓","🚛","📍","🏠","📦","🚚","🏁","📥","🎉"];
-  const idx = order.indexOf(b.status || "confirmed");
-  order.forEach((s, i) => {
+  const idx = stepMap[b.status || "confirmed"] ?? 0;
+  icons.forEach((ico, i) => {
     const dot = document.getElementById("ts" + i);
     if (!dot) return;
     dot.className = "ts-dot";
     if (i < idx) { dot.classList.add("done"); dot.textContent = "✓"; }
-    if (i === idx) { dot.classList.add("active"); dot.textContent = icons[i]; }
-    if (i > idx) dot.textContent = icons[i];
+    if (i === idx) { dot.classList.add("active"); dot.textContent = ico; }
+    if (i > idx) dot.textContent = ico;
   });
   if (b.driverLat && b.driverLng) updateTrackingMap(b.driverLat, b.driverLng);
 }
 
 function updateTrackingMap(lat, lng) {
   const mapDiv = document.getElementById("trackingMapDiv");
+  if (!mapDiv) return;
   if (typeof google !== "undefined" && google.maps) {
-    mapDiv.innerHTML = ""; mapDiv.style.height = "200px";
+    mapDiv.style.height = "200px";
     if (!trackingMap) {
+      mapDiv.innerHTML = "";
       trackingMap = new google.maps.Map(mapDiv, { center: { lat, lng }, zoom: 14 });
     }
     const pos = { lat, lng };
@@ -2939,7 +3070,50 @@ function closeChecklist() { document.getElementById("checklistModal").style.disp
 /* ============================================
 REVIEWS
 ============================================ */
-function openReviewModal() { document.getElementById("reviewModal").style.display = "flex"; currentRating = 0; }
+async function openReviewModal(preselectBookingId) {
+  const modal = document.getElementById("reviewModal");
+  if (modal) modal.style.display = "flex";
+  currentRating = 0;
+  document.querySelectorAll(".star-btn").forEach((btn) => btn.classList.remove("lit"));
+  const sel = document.getElementById("reviewBookingId");
+  const errEl = document.getElementById("reviewMsg");
+  if (errEl) { errEl.textContent = ""; errEl.style.display = "none"; }
+  if (!sel) return;
+  if (!currentUser || !window._firebase) {
+    sel.innerHTML = '<option value="">Please sign in to select your completed booking</option>';
+    return;
+  }
+  sel.innerHTML = '<option value="">Loading completed bookings…</option>';
+  try {
+    let list = (window._pzMyBookings || []).filter(
+      (b) => b && b.data && ["delivered", "completed"].includes(b.data.status)
+    );
+    if (!list.length) {
+      const snap = await window._firebase.db
+        .collection("bookings")
+        .where("customerUid", "==", currentUser.uid)
+        .limit(30)
+        .get();
+      list = snap.docs
+        .map((d) => ({ id: d.id, data: d.data() || {} }))
+        .filter((b) => ["delivered", "completed"].includes(b.data.status));
+    }
+    if (!list.length) {
+      sel.innerHTML = '<option value="">No completed bookings found on this account</option>';
+      return;
+    }
+    sel.innerHTML = list
+      .map((b) => {
+        const ref = b.data.bookingRef || b.id;
+        const dt = b.data.date || "";
+        return `<option value="${escapeHTML(b.id)}">${escapeHTML(ref)}${dt ? " · " + escapeHTML(dt) : ""}</option>`;
+      })
+      .join("");
+    if (preselectBookingId) sel.value = preselectBookingId;
+  } catch (_) {
+    sel.innerHTML = '<option value="">Could not load bookings</option>';
+  }
+}
 function closeReviewModal() { document.getElementById("reviewModal").style.display = "none"; }
 
 function setRating(n) {
@@ -2948,18 +3122,25 @@ function setRating(n) {
 }
 
 async function submitReview() {
-  if (!checkRateLimit("review_" + (currentUser?.uid || "anon"), 2, 3600000)) {
+  if (!currentUser) {
+    showError("reviewMsg", "Please sign in with your booking account before submitting a review.");
+    return;
+  }
+  if (!checkRateLimit("review_" + currentUser.uid, 2, 3600000)) {
     showError("reviewMsg", "⚠️ You can only submit 2 reviews per hour."); return;
   }
+  const bookingId = (document.getElementById("reviewBookingId")?.value || "").trim();
   const text = document.getElementById("reviewText").value.trim();
   const name = document.getElementById("reviewName").value.trim();
+  if (!bookingId || bookingId.length < 6) return showError("reviewMsg", "Reviews are limited to completed bookings. Please select your completed booking.");
   if (!currentRating) return showError("reviewMsg", "Please select a rating.");
-  if (!text) return showError("reviewMsg", "Please write your review.");
-  if (!name) return showError("reviewMsg", "Please enter your name.");
+  if (text.length < 5) return showError("reviewMsg", "Please write at least a short review (5+ characters).");
+  if (name.length < 2) return showError("reviewMsg", "Please enter your name.");
   waitForFirebase(async () => {
     try {
-      await window._firebase.db.collection("reviews").add({
-        text, name, rating: currentRating, uid: currentUser?.uid || null, email: currentUser?.email || null,
+      const reviewId = `${bookingId}_${currentUser.uid}`;
+      await window._firebase.db.collection("reviews").doc(reviewId).set({
+        text, name, rating: currentRating, uid: currentUser.uid, email: currentUser.email || null, bookingId,
         status: "pending", date: new Date().toLocaleDateString("en-IN"), createdAt: firebase.firestore.FieldValue.serverTimestamp()
       });
       closeReviewModal(); showToast("🌟 Thank you! Your review will appear after a quick check.");
@@ -3544,7 +3725,7 @@ async function applyPromoCode() {
       if (!snap.exists) {
         const refSnap = await db.collection("users").where("referralCode","==",code).get();
         if (!refSnap.empty && currentUser && refSnap.docs[0].id !== currentUser.uid) {
-          promoDiscount = window.PackZenPricing?.config?.discounts?.referralAmount || 100;
+          promoDiscount = window.PackZenPricing?.config?.discounts?.referralAmount || 200;
           appliedPromoCode = code;
           msgEl.textContent = "🎉 Referral code applied! ₹" + promoDiscount + " discount.";
           msgEl.className = "promo-msg promo-success";
@@ -3563,7 +3744,9 @@ async function applyPromoCode() {
 
       // Compute discount via v2 engine logic
       const baseTotal = window._lastQuoteResult?.breakdown?.grandTotal || lastCalculatedTotal;
-      const maxFraction = window.PackZenPricing?.config?.discounts?.maxPromoFraction || 0.5;
+      const maxFraction = (window.PackZenPricing && window.PackZenPricing.config && window.PackZenPricing.config.discounts && Number.isFinite(Number(window.PackZenPricing.config.discounts.maxPromoFraction)))
+        ? Number(window.PackZenPricing.config.discounts.maxPromoFraction)
+        : 0.30;
       const rawDiscount = promo.type === "percent" ? Math.round(baseTotal * promo.value / 100) : promo.value;
       promoDiscount = Math.min(rawDiscount, Math.floor(baseTotal * maxFraction));
       appliedPromoCode = code;
@@ -3641,10 +3824,64 @@ function switchDashTab(tab, el) {
   if (tab === "addresses") loadUserAddresses();
 }
 
+function loadUserDigitalProjects() {
+  const container = document.getElementById("digitalProjectsList");
+  if (!container || !currentUser || !window._firebase || !window._firebase.functions) return;
+  window._firebase.functions.httpsCallable("getCustomerDigitalProjects")({})
+    .then(res => {
+      const projects = (res && res.data && Array.isArray(res.data.projects)) ? res.data.projects : [];
+      if (!projects.length) {
+        container.innerHTML = "";
+        return;
+      }
+      const statusBadge = {
+        discovery: "#64748b",
+        in_progress: "#2563eb",
+        client_review: "#d97706",
+        completed: "#16a34a",
+        care_plan_active: "#0f766e"
+      };
+      container.innerHTML = '<div style="margin:8px 0 10px;font-weight:800;font-size:0.95rem;">💻 PackZen Digital Projects (' + projects.length + ')</div>' +
+        projects.map(pj => {
+          const milestones = Array.isArray(pj.milestones) ? pj.milestones : [];
+          const doneCount = milestones.filter(m => m.status === "completed").length;
+          const col = statusBadge[pj.status] || "#475569";
+          const safeUrl = (u) => (typeof u === "string" && /^https?:\/\//i.test(u)) ? escapeHTML(u) : "";
+          const liveLink = safeUrl(pj.deliveryLinks && pj.deliveryLinks.live);
+          const stagingLink = safeUrl(pj.deliveryLinks && pj.deliveryLinks.staging);
+          return '<div class="pz-mb-card" style="margin-bottom:12px;padding:14px;border:1px solid #e2e8f0;border-radius:12px;background:#fff;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">' +
+              '<div><strong>' + escapeHTML(pj.businessName) + '</strong><div style="font-size:0.8rem;color:#64748b;">' + escapeHTML(pj.projectId) + ' · ' + escapeHTML(pj.package) + '</div></div>' +
+              '<span style="font-size:0.75rem;font-weight:700;padding:3px 10px;border-radius:999px;background:' + col + '18;color:' + col + ';text-transform:capitalize;">' + escapeHTML(String(pj.status || "").replace(/_/g, " ")) + '</span>' +
+            '</div>' +
+            '<div style="display:flex;gap:14px;flex-wrap:wrap;margin:10px 0;font-size:0.82rem;">' +
+              '<span>Total: <strong>' + _rupees(pj.totalAmount) + '</strong></span>' +
+              '<span>Paid: <strong style="color:#16a34a;">' + _rupees(pj.advancePaid) + '</strong></span>' +
+              '<span>Balance: <strong style="color:' + (pj.balanceDue > 0 ? '#dc2626' : '#16a34a') + ';">' + _rupees(pj.balanceDue) + '</strong></span>' +
+              '<span>Progress: <strong>' + doneCount + '/' + milestones.length + ' milestones</strong></span>' +
+            '</div>' +
+            (milestones.length ? '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">' + milestones.map(m => {
+              const mc = m.status === "completed" ? "#16a34a" : (m.status === "in_progress" ? "#2563eb" : "#94a3b8");
+              const ico = m.status === "completed" ? "✓" : (m.status === "in_progress" ? "◐" : "○");
+              return '<span style="font-size:0.75rem;padding:3px 8px;border-radius:6px;background:' + mc + '15;color:' + mc + ';font-weight:600;">' + ico + ' ' + escapeHTML(m.name) + '</span>';
+            }).join("") + '</div>' : '') +
+            ((stagingLink || liveLink) ? '<div style="display:flex;gap:10px;margin-top:10px;font-size:0.8rem;">' +
+              (stagingLink ? '<a href="' + stagingLink + '" target="_blank" rel="noopener">Preview Staging Build ↗</a>' : '') +
+              (liveLink ? '<a href="' + liveLink + '" target="_blank" rel="noopener">View Live Website ↗</a>' : '') +
+            '</div>' : '') +
+          '</div>';
+        }).join("");
+    })
+    .catch(() => {
+      container.innerHTML = "";
+    });
+}
+
 function loadUserBookings() {
   if (!currentUser || !window._firebase) return;
   const list = document.getElementById("bookingsList");
   if (list) list.innerHTML = '<div class="pz-state" role="status"><p>Loading your bookings…</p></div>';
+  loadUserDigitalProjects();
   window._firebase.db.collection("bookings").where("customerUid","==",currentUser.uid).orderBy("createdAt","desc").limit(30).get()
     .then(snap => {
       if (!list) return;

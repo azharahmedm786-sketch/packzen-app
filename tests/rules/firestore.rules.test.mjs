@@ -23,7 +23,7 @@ const env = await initializeTestEnvironment({
 });
 
 const booking = (extra) => ({ customerUid: "cust1", status: "confirmed", total: 5000, paid: 0, ...extra });
-const assigned = (extra) => booking({ status: "assigned", driverUid: "drv1", deliveryOtp: "1234", ...extra });
+const assigned = (extra) => booking({ status: "assigned", driverUid: "drv1", ...extra });
 
 await env.withSecurityRulesDisabled(async (ctx) => {
   const db = ctx.firestore();
@@ -212,7 +212,8 @@ await t("B15", "Customer lists own bookings (My Bookings query)", true, () => ge
 await t("B17", "Customer sets own in-transit booking to delivered", false, () => updateDoc(doc(cust, "bookings/c_deliver"), { status: "delivered" }));
 await t("B18", "Customer creates a booking already marked delivered", false, () => addDoc(collection(cust, "bookings"), booking({ status: "delivered" })));
 await t("B19", "Customer reads completion secrets", false, () => getDoc(doc(cust, "bookingSecrets/s_complete")));
-await t("B16", "Customer reads a paid booking stored without customerUid (I-06, Release 2)", false, () => getDoc(doc(cust, "bookings/paidNoUid")), { knownOpen: true });
+// B16 (I-06) closed in rules: orphan bookings stored without customerUid are denied to customers.
+await t("B16", "Customer reads a paid booking stored without customerUid (I-06 verified closed)", false, () => getDoc(doc(cust, "bookings/paidNoUid")));
 
 /* ── Bookings: driver (I-08) ────────────────────────────────────────── */
 await t("D1", "Driver starts job: assigned → packing", true, () => updateDoc(doc(drv, "bookings/d_pack"), { status: "packing" }));
@@ -232,7 +233,12 @@ await t("D11", "Driver reads assigned booking", true, () => getDoc(doc(drv, "boo
 await t("D12", "Unassigned driver reads someone else's booking", false, () => getDoc(doc(drv2, "bookings/d_unassigned")));
 await t("D13", "Unassigned driver updates someone else's booking", false, () => updateDoc(doc(drv2, "bookings/d_unassigned"), { status: "packing" }));
 await t("D14", "Driver lists own active jobs (driver.html query)", true, () => getDocs(query(collection(drv, "bookings"), where("driverUid", "==", "drv1"), where("status", "in", ["assigned", "packing", "transit"]))));
-await t("D15", "Driver can read deliveryOtp on assigned booking (I-16, later release)", true, () => getDoc(doc(drv, "bookings/d_otp")), { knownOpen: true });
+// D15 (I-16) closed: server OTP nonces live only in bookingSecrets (denied to all clients),
+// server-created/assigned bookings store no deliveryOtp, and no client role can write deliveryOtp/deliveryOTP.
+await t("D15", "Driver reads server-hardened assigned booking (no deliveryOtp stored)", true, () => getDoc(doc(drv, "bookings/d_otp")));
+await t("D15b", "Assigned driver cannot read completion nonce from bookingSecrets", false, () => getDoc(doc(drv, "bookingSecrets/s_complete")));
+await t("D15c", "Admin/Advisor cannot create a booking containing client-set deliveryOtp", false, () => addDoc(collection(adv, "bookings"), { customerName: "Walk-in", total: 3000, paid: 0, status: "confirmed", deliveryOtp: "1234" }));
+await t("D15d", "Admin cannot inject deliveryOtp via direct booking update", false, () => updateDoc(doc(admin, "bookings/a_total"), { deliveryOtp: "1234" }));
 
 /* ── Bookings: advisor ──────────────────────────────────────────────── */
 // Phase 2C prerequisite: advisors assign through the adminAssignDriver callable; direct driver writes are denied.
@@ -288,7 +294,7 @@ await t("C2", "Customer writes a catalog price", false, () => setDoc(doc(cust, "
 /* ── Unchanged flows that must keep working ─────────────────────────── */
 await t("K1", "Customer files a cancel request", true, () => addDoc(collection(cust, "cancelRequests"), { bookingDocId: "c_cancel_confirmed", reason: "x", customerUid: "cust1", createdAt: now, resolved: false }));
 await t("K2", "Customer files a damage claim", true, () => addDoc(collection(cust, "damageClaims"), { bookingDocId: "c_damage", customerUid: "cust1", damageType: "scratch" }));
-await t("K3", "Customer posts a review", true, () => addDoc(collection(cust, "reviews"), { name: "C1", text: "Good", rating: 5 }));
+await t("K3", "Customer posts a review for own completed booking", true, () => setDoc(doc(cust, "reviews/c_damage_cust1"), { name: "C1", text: "Very careful packing and delivery!", rating: 5, uid: "cust1", bookingId: "c_damage", status: "pending" }));
 await t("K4", "Customer saves a quote", true, () => addDoc(collection(cust, "quotes"), { uid: "cust1", total: 3000 }));
 await t("K5", "Unauthenticated account-deletion request", true, () => addDoc(collection(anon, "accountDeletionRequests"), { requestId: "r1", firstName: "a", lastName: "b", email: "a@example.com", phone: "1", status: "Pending", createdAt: 1 }));
 await t("K6", "Customer posts a chat message on own booking", true, () => addDoc(collection(cust, "chats/c_read/messages"), { text: "hi", senderUid: "cust1" }));
@@ -309,7 +315,7 @@ await env.withSecurityRulesDisabled(async (ctx) => {
 await t("ECO1", "Verified admin reads projects", true, () => getDoc(doc(admin, "projects/proj_test")));
 await t("ECO2", "Normal customer reads projects", false, () => getDoc(doc(cust, "projects/proj_test")));
 await t("ECO3", "Unauthenticated visitor reads projects", false, () => getDoc(doc(anon, "projects/proj_test")));
-await t("ECO4", "Verified admin creates valid project", true, () => setDoc(doc(admin, "projects/proj_new"), { businessName: "Beta LLC", amount: 29999, advancePaid: 15000, balanceDue: 14999, status: "discovery" }));
+await t("ECO4", "Verified admin creates valid project directly (server-only via createDigitalProject)", false, () => setDoc(doc(admin, "projects/proj_new"), { businessName: "Beta LLC", amount: 29999, advancePaid: 15000, balanceDue: 14999, status: "discovery" }));
 await t("ECO5", "Normal customer creates project", false, () => setDoc(doc(cust, "projects/proj_fake"), { businessName: "Hack", amount: 0, advancePaid: 0, balanceDue: 0, status: "discovery" }));
 await t("ECO6", "Verified admin reads ledger", true, () => getDoc(doc(admin, "ledger/led_test")));
 await t("ECO7", "Normal customer reads ledger", false, () => getDoc(doc(cust, "ledger/led_test")));
@@ -322,15 +328,20 @@ await t("ECO13", "Verified admin creates prospect", true, () => setDoc(doc(admin
 await t("ECO14", "Normal customer creates prospect", false, () => setDoc(doc(cust, "prospects/ChIJfakePlace"), { name: "Fake Shop", status: "new" }));
 await t("ECO15", "Unauthenticated visitor creates prospect", false, () => setDoc(doc(anon, "prospects/ChIJanonPlace"), { name: "Anon Shop", status: "new" }));
 
-/* ── Known open — scheduled for later releases (assert current behaviour) ── */
-await t("O1", "Approved partner reads booking assigned to them (I-15)", false, () => getDoc(doc(ptr, "bookings/partnerJob")), { knownOpen: true });
-await t("O2", "Approved partner accepts booking (I-15)", false, () => updateDoc(doc(ptr, "bookings/partnerJob"), { partnerStatus: "accepted" }), { knownOpen: true });
-await t("O3", "Partner reads own notifications subcollection (I-15)", false, () => getDocs(collection(ptr, "partners/ptr1/notifications")), { knownOpen: true });
-await t("O4", "Partner creates support ticket (I-15)", false, () => addDoc(collection(ptr, "supportTickets"), { partnerId: "ptr1" }), { knownOpen: true });
-await t("O5", "Partner sets own completedJobs/rating (I-22)", true, () => updateDoc(doc(ptr, "partners/ptr1"), { completedJobs: 999, rating: 5 }), { knownOpen: true });
-await t("O6", "Customer saves address (I-23)", false, () => addDoc(collection(cust, "users/cust1/addresses"), { address: "x" }), { knownOpen: true });
-await t("O7", "Review with any name, no booking link (I-24)", true, () => addDoc(collection(cust2, "reviews"), { name: "Fake", text: "x", rating: 1 }), { knownOpen: true });
-await t("O8", "Chat message spoofing sender 'admin' (I-24)", true, () => addDoc(collection(cust, "chats/c_read/messages"), { sender: "admin", text: "pay on UPI" }), { knownOpen: true });
+/* ── Hardened in Phase 1 + remaining known-open cases ───────────────────── */
+await t("O1", "Approved partner reads booking assigned to them (I-15 fixed)", true, () => getDoc(doc(ptr, "bookings/partnerJob")));
+await t("O2", "Approved partner accepts booking directly (server-only via acceptJobOffer)", false, () => updateDoc(doc(ptr, "bookings/partnerJob"), { partnerStatus: "accepted" }));
+await t("O3", "Partner reads own notifications subcollection (I-15 fixed)", true, () => getDocs(collection(ptr, "partners/ptr1/notifications")));
+await t("O4", "Partner creates minimal support ticket without required fields", false, () => addDoc(collection(ptr, "supportTickets"), { partnerId: "ptr1" }));
+await t("O5", "Partner sets own completedJobs/rating (I-22 fixed)", false, () => updateDoc(doc(ptr, "partners/ptr1"), { completedJobs: 999, rating: 5 }));
+await t("O6", "Customer saves address below min length", false, () => addDoc(collection(cust, "users/cust1/addresses"), { address: "x" }));
+// O7 (I-24) closed: reviews require signed-in customer with an owned completed booking & deterministic doc ID.
+await t("O7", "Unlinked review with no bookingId rejected (I-24 closed)", false, () => addDoc(collection(cust2, "reviews"), { name: "Fake", text: "Unlinked spam review", rating: 1, uid: "cust2", status: "pending" }));
+await t("O7b", "Customer with own delivered booking creates valid pending review once", true, () => setDoc(doc(cust, "reviews/c_rate_cust1"), { name: "C1", text: "Smooth shifting experience!", rating: 5, uid: "cust1", bookingId: "c_rate", status: "pending" }));
+await t("O7c", "Customer cannot review another customer's delivered booking", false, () => setDoc(doc(cust, "reviews/v_deliver_cust1"), { name: "C1", text: "Trying to review other booking", rating: 5, uid: "cust1", bookingId: "v_deliver", status: "pending" }));
+await t("O7d", "Customer cannot review own non-delivered (confirmed) booking", false, () => setDoc(doc(cust, "reviews/c_read_cust1"), { name: "C1", text: "Not completed yet", rating: 5, uid: "cust1", bookingId: "c_read", status: "pending" }));
+await t("O7e", "Customer cannot self-approve a review or use non-deterministic doc ID", false, () => setDoc(doc(cust, "reviews/random_id_cust1"), { name: "C1", text: "Bypass doc id check", rating: 5, uid: "cust1", bookingId: "c_rate", status: "pending" }));
+await t("O8", "Chat message spoofing sender 'admin' (I-24 fixed)", false, () => addDoc(collection(cust, "chats/c_read/messages"), { sender: "admin", text: "pay on UPI" }));
 // I-25 / R2-22 was documented here as a known-open case (expected "allow").
 // Phase 2A closed it on purpose: the legacy drivers collection is staff-only plus
 // the driver's own doc; no production page lists it (partners use
@@ -338,8 +349,27 @@ await t("O8", "Chat message spoofing sender 'admin' (I-24)", true, () => addDoc(
 await t("O9", "Any signed-in user lists the legacy drivers collection (I-25 fixed in Phase 2A)", false, () => getDocs(collection(cust, "drivers")));
 await t("O9b", "Advisor lists the legacy drivers collection", true, () => getDocs(collection(adv, "drivers")));
 await t("O9c", "Driver lists the whole legacy drivers collection (own doc only)", false, () => getDocs(collection(drv, "drivers")));
-await t("O10", "Any signed-in user lists promo codes (I-25)", true, () => getDocs(collection(cust, "promos")), { knownOpen: true });
-await t("O11", "Cancel request referencing another customer's booking (I-40)", true, () => addDoc(collection(cust, "cancelRequests"), { customerUid: "cust1", bookingDocId: "other", reason: "x" }), { knownOpen: true });
+await t("O10", "Any signed-in user lists promo codes (I-25 fixed)", false, () => getDocs(collection(cust, "promos")));
+await t("O11", "Cancel request referencing another customer's booking (I-40 fixed)", false, () => addDoc(collection(cust, "cancelRequests"), { customerUid: "cust1", bookingDocId: "other", reason: "x" }));
+
+/* ── Partner ID, Private Bank/PAN, Payout & Audit Log Hardening ─────────── */
+await env.withSecurityRulesDisabled(async (ctx) => {
+  const f = ctx.firestore();
+  await setDoc(doc(f, "partnerPrivate/ptr1"), { partnerId: "PZP-2026-000001", uid: "ptr1", panNumber: "ABCDE1234F", bankDetails: { accountNumber: "999900001111" } });
+  await setDoc(doc(f, "partnerPayouts/pay_own"), { partnerDocId: "ptr1", partnerUid: "ptr1", partnerId: "PZP-2026-000001", amount: 1500 });
+  await setDoc(doc(f, "partnerPayouts/pay_other"), { partnerDocId: "ptr2", partnerUid: "ptr2", partnerId: "PZP-2026-000002", amount: 2200 });
+  await setDoc(doc(f, "bookingAuditLogs/audit_1"), { bookingId: "c_read", action: "internal_booking_created", timestampMs: 1 });
+});
+await t("P1", "Partner cannot forge own partnerId or commission totals", false, () => updateDoc(doc(ptr, "partners/ptr1"), { partnerId: "PZP-2026-999999", totalCommissionPaid: 50000 }));
+await t("P2", "Partner reads own partnerPrivate KYC/bank doc", true, () => getDoc(doc(ptr, "partnerPrivate/ptr1")));
+await t("P3", "Advisor cannot read partnerPrivate bank/PAN doc", false, () => getDoc(doc(adv, "partnerPrivate/ptr1")));
+await t("P4", "Another user cannot read partnerPrivate bank/PAN doc", false, () => getDoc(doc(cust, "partnerPrivate/ptr1")));
+await t("P5", "Admin reads partnerPrivate doc", true, () => getDoc(doc(admin, "partnerPrivate/ptr1")));
+await t("P6", "Partner reads own partnerPayouts doc", true, () => getDoc(doc(ptr, "partnerPayouts/pay_own")));
+await t("P7", "Partner cannot read another partner's payout doc", false, () => getDoc(doc(ptr, "partnerPayouts/pay_other")));
+await t("P8", "Client/Admin cannot write bookingAuditLogs or partnerPayouts directly", false, () => setDoc(doc(admin, "bookingAuditLogs/audit_fake"), { action: "tamper" }));
+await t("P9", "Admin reads bookingAuditLogs", true, () => getDoc(doc(admin, "bookingAuditLogs/audit_1")));
+await t("P10", "Client/Admin cannot read/write payoutIdempotency or internalBookingIdempotency", false, () => setDoc(doc(admin, "payoutIdempotency/p1"), { fake: true }));
 
 await env.cleanup();
 

@@ -1,18 +1,22 @@
-const fs = require('fs');
+const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
 
-// Mock window and document
+// Mock window and document for browser-compatible UMD loading
 global.window = {};
 global.document = {
-  getElementById: (id) => null
+  getElementById: () => null,
 };
 
-// Load script
-const code = fs.readFileSync('public/pricing-engine-v2.js', 'utf8');
+const enginePath = path.join(__dirname, "..", "public", "pricing-engine-v2.js");
+const code = fs.readFileSync(enginePath, "utf8");
 eval(code);
 
+let failures = 0;
 function test(name, input, expectedFn) {
   const result = window.PackZenPricing.calculateQuote(input);
   if (!result.valid) {
+    failures++;
     console.error(`❌ ${name} failed. Errors:`, result.errors);
     return;
   }
@@ -20,53 +24,72 @@ function test(name, input, expectedFn) {
   if (pass) {
     console.log(`✅ ${name} passed.`);
   } else {
+    failures++;
     console.error(`❌ ${name} failed. Result:`, JSON.stringify(result.breakdown, null, 2));
   }
 }
 
-// Case 1: 1RK Move (Small vehicle)
-test("1RK Move", {
-  pickup: "A", drop: "B", km: 15,
-  houseValue: 2500, // 1RK
-  vehicleHtmlValue: "200", // Tata Ace
-  furniture: { bedCheck: 1, fridgeCheck: 1, wmCheck: 1 }, // 8 + 8 + 6 = 22 units
-  cartonQty: 5, // 5 units
+// Verify customer-facing starting prices match V4 baseFare + included helpers
+const v = window.PackZenPricing.vehicles;
+const cfg = window.PackZenPricing.config;
+assert.strictEqual(v.tata_ace.baseFare + v.tata_ace.helpersIncluded * cfg.labour.pricePerHelper, 2150);
+assert.strictEqual(v.truck_14ft.baseFare + v.truck_14ft.helpersIncluded * cfg.labour.pricePerHelper, 4200);
+assert.strictEqual(v.truck_17ft.baseFare + v.truck_17ft.helpersIncluded * cfg.labour.pricePerHelper, 6500);
+assert.strictEqual(v.truck_22ft.baseFare + v.truck_22ft.helpersIncluded * cfg.labour.pricePerHelper, 9100);
+console.log("✅ Base vehicle starting prices match customer-facing cards (₹2,150 / ₹4,200 / ₹6,500 / ₹9,100).");
+
+// Case 1: 1RK Move (Tata Ace, 15 km, no lift, packing included)
+// Units: bed(8) + fridge(8) + wm(6) + cartons(5) = 27 <= 40 (tata_ace)
+// Base: 1750 | Extra km: (15 - 5) * 24 = 240 | Labour: 1 * 400 = 400
+// Floor: 2 * 300 (withoutLift) = 600 | Packing: 27 * 20 = 540
+// Grand total = 1750 + 240 + 400 + 600 + 540 = 3530
+test("1RK Move (V4)", {
+  pickup: "Indiranagar", drop: "HSR Layout", km: 15,
+  vehicleId: "tata_ace",
+  furniture: { bedCheck: 1, fridgeCheck: 1, wmCheck: 1 },
+  cartonQty: 5,
   pickupFloor: 1, dropFloor: 1, liftAvailable: false,
   packingService: true,
-  moveType: "home", extraHelpers: 0
+  moveType: "home", extraHelpers: 0,
 }, (r) => {
-  // Tata Ace (40 cap)
-  // units: 22 + 5 = 27 units -> 67.5% -> Three Quarter Load
-  // Base: 1000
-  // Extra km: 5 * 25 = 125
-  // Capacity: 600 (Three Quarter Load)
-  // Floor: 2 floors * 200 = 400
-  // Labour: 1 helper * 400 = 400
-  // Packing: 27 units * 20 = 540
-  // Subtotal = 1000 + 125 + 600 + 400 + 400 + 540 = 3065
-  // Grand = 3065
-  return Math.abs(r.breakdown.grandTotal - 3065) < 1;
+  return r.breakdown.vehicleId === "tata_ace" &&
+    r.breakdown.baseFare === 1750 &&
+    r.breakdown.distanceCharge === 240 &&
+    r.breakdown.labourCharge === 400 &&
+    r.breakdown.floorCharge === 600 &&
+    r.breakdown.packingCharge === 540 &&
+    r.breakdown.grandTotal === 3530 &&
+    r.paymentOptions.advancePercent === 15 &&
+    r.paymentOptions.advanceAmount === Math.round(3530 * 0.15);
 });
 
-// Case 2: 2BHK Move (Medium vehicle)
-test("2BHK Move", {
-  pickup: "A", drop: "B", km: 20,
-  houseValue: 6500, // 2BHK
-  vehicleHtmlValue: "2500", // 14ft Truck
-  furniture: { bedCheck: 2, wardrobeCheck: 2, sofaCheck: 1, fridgeCheck: 1 }, // 16 + 30 + 10 + 8 = 64
-  cartonQty: 10, // 10 units
+// Case 2: 2BHK Move (14ft Truck, 20 km, passenger lift + heavy items, +1 helper, packing included)
+// Units: 2*8 + 2*15 + 10 + 8 + 10 = 74 <= 80 (truck_14ft); heavyItemCount = 6
+// Base: 3400 | Extra km: (20 - 5) * 32 = 480 | Labour: (2 + 1) * 400 = 1200
+// Floor: 5 * 100 (withLift) + 5 * 180 (heavyStairSurcharge) = 1400 | Packing: 74 * 20 = 1480
+// Grand total = 3400 + 480 + 1200 + 1400 + 1480 = 7960
+test("2BHK Move (V4)", {
+  pickup: "Koramangala", drop: "Whitefield", km: 20,
+  vehicleId: "truck_14ft",
+  furniture: { bedCheck: 2, wardrobeCheck: 2, sofaCheck: 1, fridgeCheck: 1 },
+  cartonQty: 10,
   pickupFloor: 2, dropFloor: 3, liftAvailable: true,
   packingService: true,
-  moveType: "home", extraHelpers: 1
+  moveType: "home", extraHelpers: 1,
 }, (r) => {
-  // 14ft (80 cap)
-  // units: 64 + 10 = 74 -> 92.5% -> Full Load
-  // Base: 1500
-  // Extra km: 10 * 25 = 250
-  // Capacity: 1200
-  // Floor: 5 floors * 100 = 500
-  // Labour: 3 helpers * 400 = 1200
-  // Packing: 74 units * 20 = 1480
-  // Subtotal = 1500 + 250 + 1200 + 500 + 1200 + 1480 = 6130
-  return Math.abs(r.breakdown.grandTotal - 6130) < 1;
+  return r.breakdown.vehicleId === "truck_14ft" &&
+    r.breakdown.baseFare === 3400 &&
+    r.breakdown.distanceCharge === 480 &&
+    r.breakdown.labourCharge === 1200 &&
+    r.breakdown.floorCharge === 1400 &&
+    r.breakdown.packingCharge === 1480 &&
+    r.breakdown.grandTotal === 7960 &&
+    r.paymentOptions.advancePercent === 15 &&
+    r.paymentOptions.advanceAmount === Math.round(7960 * 0.15);
 });
+
+if (failures > 0) {
+  console.error(`\n❌ Pricing regression failed: ${failures} case(s).`);
+  process.exit(1);
+}
+console.log("\nAll V4 pricing regression checks passed.");

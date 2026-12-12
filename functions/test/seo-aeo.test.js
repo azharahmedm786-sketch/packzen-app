@@ -11,7 +11,7 @@ for (const s of B2B) {
   for (const t of ["Service", "FAQPage", "WebPage", "BreadcrumbList"]) assert.ok(ld.some((b) => b["@type"] === t), s + " " + t);
   assert.ok(ld.find((b) => b["@type"] === "Service").audience["@type"] === "BusinessAudience");
   assert.ok(/class="svc-section pz-quick-answer"/.test(h) && (h.match(/<h1/g) || []).length === 1 && sm.includes(s + ".html") && /href="business\.html"/.test(h), s);
-  assert.ok(!/2 BHK from ₹6,500/.test(h), s + " price consistent with the site");
+  assert.ok(!/2 BHK from ₹6,450/.test(h), s + " price consistent with the approved ₹6,500 2 BHK rate");
 }
 assert.ok(B2B.every((s) => pub("business.html").includes(s + ".html")));
 ok("4 business SEO pages: Service (BusinessAudience) + FAQ + speakable quick answer + breadcrumbs, in sitemap, linked from business page");
@@ -27,7 +27,7 @@ assert.ok(!fs.existsSync(path.join(root, "public", "msg91-setup-guide.html")) &&
 ok("llms.txt summary; answer-engine bots allowed but private pages still excluded; internal MSG91 guide no longer public");
 const cb = fs.readFileSync(path.join(__dirname, "..", "catalog-booking.js"), "utf8"), ab = pub("advisor-booking.js");
 const fn = cb.slice(cb.indexOf("exports.advisorCreateServiceBooking"), cb.indexOf("/* ── 2. Start an online payment"));
-assert.ok(/SC\.staffRoleOf/.test(fn) && /priceCart\(catalog, data && data\.items\)/.test(fn) && /buildBooking\(\{ uid: who\.customerUid/.test(fn) && /paymentType: "pay_later"/.test(fn) && /source: "advisor"/.test(fn));
+assert.ok(/SC\.staffRoleOf/.test(fn) && /priceCart\(catalog, data && data\.items/.test(fn) && /buildBooking\(\{ uid: who\.customerUid/.test(fn) && /paymentType: "pay_later"/.test(fn) && /source: "advisor"/.test(fn));
 assert.ok(/httpsCallable\("advisorCreateServiceBooking"\)/.test(ab) && /nbSelectMoveType\('services'\)/.test(pub("advisor.html")) && /RETIRED_CATS/.test(ab));
 ok("advisor can book every active service (AC, washing machine / fridge) through the same catalog pricing and booking record; retired services excluded");
 const NEWP = ["single-item-shifting-bangalore", "intercity-relocation-from-bangalore", "washing-machine-installation-bangalore", "refrigerator-gas-refill-bangalore",

@@ -217,7 +217,7 @@ function renderShell(partnerData) {
     '</div>' +
     '<nav class="portal-bottom-nav">' + bottomLinks + '</nav>';
 
-  var titleMap = { dashboard: "Dashboard", bookings: "My Bookings", "booking-details": "Booking Details", wallet: "Wallet", vehicles: "My Vehicles", drivers: "My Drivers", notifications: "Notifications", profile: "My Profile", support: "Help & Support", settings: "Settings" };
+  var titleMap = { dashboard: "Dashboard", bookings: "My Bookings", "booking-details": "Booking Details", wallet: "Wallet", earnings: "Earnings", crewapp: "Crew App", vehicles: "My Vehicles", drivers: "My Drivers", notifications: "Notifications", profile: "My Profile", support: "Help & Support", settings: "Settings" };
   qs("#pageTitleText").textContent = titleMap[page] || "PackZen Partner";
 
   qs("#menuToggleBtn").addEventListener("click", function () {
@@ -235,9 +235,12 @@ function renderShell(partnerData) {
 function toggleOnlineStatus() {
   if (!PZ.uid) return;
   var newVal = !PZ.partner.online;
-  window._firebase.db.collection("partners").doc(PZ.uid).update({ online: newVal })
+  var db = window._firebase.db;
+  db.collection("partners").doc(PZ.uid).update({ online: newVal })
     .then(function () {
       PZ.partner.online = newVal;
+      db.collection("driverPresence").doc(PZ.uid).set({ online: newVal, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true }).catch(function () {});
+      db.collection("users").doc(PZ.uid).update({ isOnline: newVal }).catch(function () {});
       qsa("#topbarOnlineToggle, #settingsOnlineToggle").forEach(function (b) { if (b) b.classList.toggle("on", newVal); });
       var lbl = qs("#onlineLabel"); if (lbl) lbl.textContent = newVal ? "Online" : "Offline";
       showToast(newVal ? "🟢 You're online — receiving bookings" : "⚪ You're offline");
@@ -445,8 +448,36 @@ function initDashboardPage() {
         '<div class="pstat-card"><div class="pstat-icon amber">💰</div><div class="pstat-value" id="statEarnings">' + pzMoney(partner.totalEarnings || 0) + '</div><div class="pstat-label">Total Earnings</div></div>' +
         '<div class="pstat-card"><div class="pstat-icon purple">⭐</div><div class="pstat-value" id="statRating">' + (partner.rating ? partner.rating.toFixed(1) : "New") + '</div><div class="pstat-label">Rating</div></div>' +
       '</div>' +
+      '<div class="psection-head"><h2>Partner ID &amp; Referral Summary</h2><a href="partner-earnings.html">Commissions &amp; Payouts →</a></div>' +
+      '<div id="partnerPortalReferralBox"><div class="pskeleton pskel-card"></div></div>' +
       '<div class="psection-head"><h2>Recent Bookings <span id="newRequestsBadge" class="pstatus-pill pstatus-offered" style="display:none;margin-left:6px"></span></h2><a href="partner-bookings.html">View all →</a></div>' +
       '<div id="recentBookingsList"><div class="pskeleton pskel-card"></div><div class="pskeleton pskel-card"></div></div>';
+
+    if (window._firebase && window._firebase.app && typeof window._firebase.app.functions === "function") {
+      window._firebase.app.functions("asia-south1").httpsCallable("getPartnerPortalSummary")({}).then(function (res) {
+        var data = res && res.data;
+        var box = qs("#partnerPortalReferralBox");
+        if (!box) return;
+        if (!data || !data.found) { box.innerHTML = ""; return; }
+        var pt = data.partner || {};
+        var m = data.metrics || {};
+        box.innerHTML = '<div class="pform-card" style="margin-bottom:16px">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
+            '<div><b>Partner ID:</b> <span style="font-family:monospace;background:#ecfdf5;color:#065f46;padding:3px 9px;border-radius:999px;font-weight:800">' + pzEsc(pt.partnerId || "Assigned on approval") + '</span></div>' +
+            (pt.referralLink ? '<button type="button" class="btn-export" id="pzCopyRefBtn" style="padding:6px 12px;border-radius:8px;border:1px solid #cbd5e1;cursor:pointer;font-weight:700">Copy Referral Link</button>' : '') +
+          '</div>' +
+          '<div class="pstat-grid" style="margin-top:12px">' +
+            '<div class="pstat-card"><div class="pstat-value">' + (m.totalEnquiries || 0) + '</div><div class="pstat-label">Enquiries</div></div>' +
+            '<div class="pstat-card"><div class="pstat-value">' + (m.totalConvertedBookings || 0) + '</div><div class="pstat-label">Converted</div></div>' +
+            '<div class="pstat-card"><div class="pstat-value">' + pzMoney(m.totalReferralRevenue || 0) + '</div><div class="pstat-label">Referral Revenue</div></div>' +
+            '<div class="pstat-card"><div class="pstat-value">' + pzMoney((m.commissionPending || 0) + (m.commissionPayable || 0)) + '</div><div class="pstat-label">Pending / Payable Commission</div></div>' +
+          '</div>' +
+          (pt.referralLink ? '<div class="pc-small" style="margin-top:8px">Share link: <code>' + pzEsc(pt.referralLink) + '</code></div>' : '') +
+        '</div>';
+        var cpBtn = qs("#pzCopyRefBtn");
+        if (cpBtn) cpBtn.onclick = function () { navigator.clipboard.writeText(pt.referralLink).then(function () { cpBtn.textContent = "Copied!"; }); };
+      }).catch(function () { var box = qs("#partnerPortalReferralBox"); if (box) box.innerHTML = ""; });
+    }
 
     var db = window._firebase.db;
     var listEl = qs("#recentBookingsList");
@@ -690,10 +721,9 @@ function renderBookingDetails(doc) {
     setBtnLoading(this, true);
     var extra = {};
     extra[next + "At"] = firebase.firestore.FieldValue.serverTimestamp();
-    if (next === "loading") { extra.deliveryOtp = String(Math.floor(1000 + Math.random() * 9000)); }
     updateBookingStatus(doc.id, next, extra);
   });
-  qs("#dtlOtpBtn") && qs("#dtlOtpBtn").addEventListener("click", function () { showOtpEntry(doc.id, b.deliveryOtp); });
+  qs("#dtlOtpBtn") && qs("#dtlOtpBtn").addEventListener("click", function () { showOtpEntry(doc.id); });
 }
 
 function timelineHtml(currentStatus) {
@@ -705,7 +735,7 @@ function timelineHtml(currentStatus) {
   }).join("") + '</ul>';
 }
 
-function showOtpEntry(bookingId, correctOtp) {
+function showOtpEntry(bookingId) {
   var section = qs("#otpSection");
   section.innerHTML = '<div class="pform-card"><h3>Enter Delivery OTP</h3><p class="pempty-sub" style="margin-bottom:10px">Ask the customer for the 4-digit OTP to confirm delivery completion.</p>' +
     '<div class="potp-box">' +
@@ -726,17 +756,22 @@ function showOtpEntry(bookingId, correctOtp) {
   });
 
   qs("#otpConfirmBtn").addEventListener("click", function () {
+    var btn = this;
     var entered = digits.map(function (d) { return d.value; }).join("");
     var errBox = qs("#otpError");
     if (entered.length !== 4) { errBox.textContent = "Enter all 4 digits."; errBox.classList.add("show"); return; }
-    if (correctOtp && entered !== String(correctOtp)) { errBox.textContent = "Incorrect OTP. Please check with the customer."; errBox.classList.add("show"); return; }
-    setBtnLoading(this, true);
-    updateBookingStatus(bookingId, "completed", { completedAt: firebase.firestore.FieldValue.serverTimestamp() })
+    errBox.classList.remove("show");
+    setBtnLoading(btn, true);
+    var verifyFn = window.firebase && window.firebase.app().functions("asia-south1").httpsCallable("verifyCompletionOtp");
+    verifyFn({ bookingId: bookingId, otp: entered })
       .then(function () {
-        return window._firebase.db.collection("partners").doc(PZ.uid).update({
-          totalJobs: firebase.firestore.FieldValue.increment(1),
-          completedJobs: firebase.firestore.FieldValue.increment(1)
-        });
+        if (typeof pzToast === "function") pzToast("Delivery verified and completed!");
+        if (typeof loadJobDetail === "function") loadJobDetail(bookingId);
+      })
+      .catch(function (err) {
+        setBtnLoading(btn, false);
+        errBox.textContent = (err && err.message) || "Incorrect or expired OTP. Please check with the customer.";
+        errBox.classList.add("show");
       });
   });
 }
@@ -1192,8 +1227,17 @@ function saveVehicle(e) {
    PAGE: SUPPORT  (partner-support.html)
    =================================================================== */
 function initSupportPage() {
-  requirePartner(function () {
-    qs("#portalContent").innerHTML =
+  requirePartner(function (partner) {
+    var partnerIdBanner = (partner && partner.partnerId)
+      ? '<div class="pform-card" style="margin-bottom:14px;background:#ecfdf5;border:1px solid #a7f3d0">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
+            '<div><b>Your Partner ID:</b> <span style="font-family:monospace;font-weight:800;color:#065f46">' + pzEsc(partner.partnerId) + '</span></div>' +
+            '<a href="partner-earnings.html" style="font-weight:700;color:#0E6B3E;text-decoration:none">Commissions &amp; Payouts →</a>' +
+          '</div>' +
+          (partner.referralLink ? '<div class="pc-small" style="margin-top:6px">Referral Link: <code>' + pzEsc(partner.referralLink) + '</code></div>' : '') +
+        '</div>'
+      : '';
+    qs("#portalContent").innerHTML = partnerIdBanner +
       '<div class="support-quick-grid">' +
         '<a href="https://wa.me/919945095453" target="_blank" rel="noopener" class="support-quick-card"><div class="support-quick-icon">💬</div><div class="support-quick-label">WhatsApp</div></a>' +
         '<a href="tel:+919945095453" class="support-quick-card"><div class="support-quick-icon">📞</div><div class="support-quick-label">Call Us</div></a>' +
@@ -1291,7 +1335,29 @@ var PZ_PLATFORM_PCT = 10;   // PackZen's share; same as the crew app and pricing
 function initEarningsPage() {
   requirePartner(function () {
     var box = qs("#portalContent");
-    box.innerHTML = '<div class="pform-card"><h3>Your earnings</h3><p class="pc-small">Completed jobs, your share after PackZen\'s ' + PZ_PLATFORM_PCT + '% fee, cash you collected and payouts.</p><div id="pzEarn">Loading…</div></div>';
+    box.innerHTML = '<div id="pzPartnerCommSection" style="margin-bottom:16px"></div><div class="pform-card"><h3>Your crew job earnings</h3><p class="pc-small">Completed crew jobs, your share after PackZen\'s ' + PZ_PLATFORM_PCT + '% fee, cash you collected and payouts.</p><div id="pzEarn">Loading…</div></div>';
+    if (window._firebase && window._firebase.app && typeof window._firebase.app.functions === "function" && !PZ.preview) {
+      window._firebase.app.functions("asia-south1").httpsCallable("getPartnerPortalSummary")({}).then(function (res) {
+        var data = res && res.data;
+        var el = qs("#pzPartnerCommSection");
+        if (!el || !data || !data.found) return;
+        var pt = data.partner || {}, m = data.metrics || {}, rows = data.bookings || [], pays = data.payouts || [];
+        var rup = function (n) { return "₹" + Math.round(n || 0).toLocaleString("en-IN"); };
+        el.innerHTML = '<div class="pform-card"><h3>Partner ID Referral Commissions · ' + pzEsc(pt.partnerId || "") + '</h3>' +
+          '<p class="pc-small">Referral revenue, commissions earned, payable balances, and payout history.</p>' +
+          '<div class="support-quick-grid">' +
+            '<div class="support-quick-card" style="cursor:default"><div class="support-quick-label" style="font-size:1.3rem">' + rup(m.totalCommissionEarned) + '</div><div class="pc-small">Total Earned</div></div>' +
+            '<div class="support-quick-card" style="cursor:default"><div class="support-quick-label" style="font-size:1.3rem;color:#C2410C">' + rup(m.commissionPending) + '</div><div class="pc-small">Pending</div></div>' +
+            '<div class="support-quick-card" style="cursor:default"><div class="support-quick-label" style="font-size:1.3rem;color:#1F5FD1">' + rup(m.commissionPayable) + '</div><div class="pc-small">Payable Now</div></div>' +
+            '<div class="support-quick-card" style="cursor:default"><div class="support-quick-label" style="font-size:1.3rem;color:#147A45">' + rup(m.commissionPaid) + '</div><div class="pc-small">Paid Out</div></div>' +
+          '</div>' +
+          (rows.length ? '<h4 style="margin:14px 0 6px">Attributed Bookings</h4><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:.9rem"><thead><tr><th style="text-align:left;padding:6px">Ref</th><th style="text-align:left;padding:6px">Date</th><th style="text-align:left;padding:6px">Customer</th><th style="text-align:right;padding:6px">Value</th><th style="text-align:right;padding:6px">Commission</th></tr></thead><tbody>' +
+            rows.slice(0, 50).map(function (r) { return '<tr style="border-top:1px solid rgba(10,40,28,.1)"><td style="padding:6px">' + pzEsc(r.bookingRef) + '</td><td style="padding:6px">' + pzEsc(r.date) + '</td><td style="padding:6px">' + pzEsc(r.customerFirstName + " " + r.customerMaskedPhone) + '</td><td style="padding:6px;text-align:right">' + rup(r.bookingValue) + '</td><td style="padding:6px;text-align:right">' + rup(r.commissionAmount) + ' <small>(' + pzEsc(r.commissionStatus) + ')</small></td></tr>'; }).join("") + '</tbody></table></div>' : '') +
+          (pays.length ? '<h4 style="margin:14px 0 6px">Payout History</h4><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:.9rem"><thead><tr><th style="text-align:left;padding:6px">Date</th><th style="text-align:left;padding:6px">Method / UTR</th><th style="text-align:right;padding:6px">Amount</th></tr></thead><tbody>' +
+            pays.map(function (p) { return '<tr style="border-top:1px solid rgba(10,40,28,.1)"><td style="padding:6px">' + pzEsc(p.paidAt) + '</td><td style="padding:6px">' + pzEsc(p.paymentMethod + " · " + p.paymentReference) + '</td><td style="padding:6px;text-align:right"><b>' + rup(p.amount) + '</b></td></tr>'; }).join("") + '</tbody></table></div>' : '') +
+        '</div>';
+      }).catch(function () {});
+    }
     var out = qs("#pzEarn");
     if (PZ.preview) { out.innerHTML = '<p class="pc-small">Admin preview — a real partner sees their completed jobs and pay here.</p>'; return; }
     var rup = function (n) { return "₹" + Math.round(n || 0).toLocaleString("en-IN"); };

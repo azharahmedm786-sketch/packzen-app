@@ -177,8 +177,23 @@ async function createDigitalProject(db, data, context, options = {}) {
   }
 
   const docRef = db.collection("projects").doc(projectId);
+  const idemRef = validated.requestId ? db.collection("digitalProjectIdempotency").doc(validated.requestId) : null;
 
   return db.runTransaction(async (tx) => {
+    const idemSnap = idemRef ? await tx.get(idemRef) : null;
+    if (idemSnap && idemSnap.exists) {
+      const existingId = idemSnap.data().projectId;
+      const existingProjSnap = existingId ? await tx.get(db.collection("projects").doc(existingId)) : null;
+      if (existingProjSnap && existingProjSnap.exists) {
+        return {
+          success: true,
+          projectId: existingId,
+          duplicate: true,
+          project: existingProjSnap.data()
+        };
+      }
+    }
+
     const snap = await tx.get(docRef);
 
     if (snap.exists) {
@@ -225,10 +240,13 @@ async function createDigitalProject(db, data, context, options = {}) {
       updatedAtMs: nowMs
     };
 
-    tx.set(docRef, projectDoc);
-
-    // 1. Atomically enqueue project.created outbox event
+    // 1. Enqueue project.created BEFORE any tx.set calls (Firestore read-before-write rule)
     await producers.emitProjectCreatedTx(tx, db, projectId, projectDoc, nowMs);
+
+    tx.set(docRef, projectDoc);
+    if (idemRef) {
+      tx.set(idemRef, { projectId, requestId: validated.requestId, createdAtMs: nowMs });
+    }
 
     // 2. If advance was collected, record in financial ledger atomically
     if (validated.advancePaid > 0) {
@@ -336,13 +354,7 @@ async function updateDigitalProjectMilestone(db, data, context, options = {}) {
     const allCompleted = milestones.every((m) => m.status === "completed");
     const updatedProjectStatus = allCompleted ? "completed" : project.status;
 
-    tx.update(docRef, {
-      milestones,
-      status: updatedProjectStatus,
-      updatedAtMs: nowMs
-    });
-
-    // Atomically enqueue project.milestone_updated outbox event
+    // Atomically enqueue project.milestone_updated outbox event BEFORE writes (Firestore read-before-write rule)
     await producers.emitProjectMilestoneUpdatedTx(tx, db, projectId, {
       businessName: project.businessName,
       clientName: project.contactPerson || project.clientName || "",
@@ -353,6 +365,12 @@ async function updateDigitalProjectMilestone(db, data, context, options = {}) {
       status: newStatus,
       qualifier: `${milestoneIndex}:${newStatus}`
     }, nowMs);
+
+    tx.update(docRef, {
+      milestones,
+      status: updatedProjectStatus,
+      updatedAtMs: nowMs
+    });
 
     return {
       success: true,
@@ -440,9 +458,13 @@ async function updateDigitalProject(db, data, context, options = {}) {
     }
 
     // Additional payment handling inside transaction
+    let ledgerWrite = null;
     if (hasPaymentField && addPay > 0) {
       // Objective B: Deterministic balance payment idempotency check FIRST
-      const reqId = paymentRequestId || `req_bal_${projectId}_${nowMs}_${Math.random().toString(36).slice(2, 7)}`;
+      const totalAmount = Number(current.amount || 0);
+      const currentAdvance = Number(current.advancePaid || 0);
+      const currentBalance = current.balanceDue !== undefined ? Number(current.balanceDue) : Math.max(0, totalAmount - currentAdvance);
+      const reqId = paymentRequestId || `bal_${projectId}_${currentAdvance}_${addPay}`;
       const ledgerDocId = `tx_bal_${projectId}_${reqId}`;
       const ledgerRef = db.collection("ledger").doc(ledgerDocId);
 
@@ -466,10 +488,6 @@ async function updateDigitalProject(db, data, context, options = {}) {
       }
 
       // Objective A: Prevent balance overpayment (for new payments)
-      const totalAmount = Number(current.amount || 0);
-      const currentAdvance = Number(current.advancePaid || 0);
-      const currentBalance = current.balanceDue !== undefined ? Number(current.balanceDue) : Math.max(0, totalAmount - currentAdvance);
-
       if (addPay > currentBalance) {
         throw new Error(`EXCESSIVE_PAYMENT_AMOUNT: Additional payment (₹${addPay}) exceeds remaining balance due (₹${currentBalance})`);
       }
@@ -480,22 +498,38 @@ async function updateDigitalProject(db, data, context, options = {}) {
       update.advancePaid = newAdvance;
       update.balanceDue = newBalance;
 
-      // Atomically set deterministic ledger document
-      tx.set(ledgerRef, {
-        ledgerId: ledgerDocId,
-        refId: projectId,
-        paymentRequestId: reqId,
-        division: "digital",
-        type: "collection",
-        subcat: "balance",
-        desc: `Balance payment for ${current.businessName}`,
-        amount: addPay,
-        date: todayStr,
-        createdAtMs: nowMs,
-        createdBy: context && context.auth ? context.auth.uid : "admin"
-      });
+      // Enqueue payment.received BEFORE any tx.set / tx.update (Firestore read-before-write rule)
+      try {
+        await producers.emitPaymentReceivedTx(tx, db, ledgerDocId, {
+          bookingRef: projectId,
+          customerName: current.contactPerson || current.businessName || "Client",
+          customerEmail: current.email || current.clientEmail || "",
+          amount: addPay,
+          method: "digital_balance",
+          division: "digital",
+          source: "digital.updateProject"
+        }, nowMs, { channel: "email" });
+      } catch (e) {}
+
+      ledgerWrite = {
+        ref: ledgerRef,
+        data: {
+          ledgerId: ledgerDocId,
+          refId: projectId,
+          paymentRequestId: reqId,
+          division: "digital",
+          type: "collection",
+          subcat: "balance",
+          desc: `Balance payment for ${current.businessName}`,
+          amount: addPay,
+          date: todayStr,
+          createdAtMs: nowMs,
+          createdBy: context && context.auth ? context.auth.uid : "admin"
+        }
+      };
     }
 
+    if (ledgerWrite) tx.set(ledgerWrite.ref, ledgerWrite.data);
     tx.update(docRef, update);
 
     return {
@@ -506,10 +540,79 @@ async function updateDigitalProject(db, data, context, options = {}) {
   });
 }
 
+/**
+ * Returns a sanitized read-only projection of Digital projects belonging to the signed-in customer.
+ * Matches clientUid OR verified auth email OR customer users/{uid}.phone (never exposes other clients or internal fields).
+ */
+async function getCustomerDigitalProjects(db, data = {}, context = {}) {
+  const uid = context && context.auth && context.auth.uid;
+  if (!uid) {
+    throw new Error("UNAUTHENTICATED: Please sign in to view your Digital projects.");
+  }
+
+  const tok = (context && context.auth && context.auth.token) || {};
+  const verifiedEmail = tok.email && tok.email_verified === true ? cleanEmail(tok.email) : "";
+  let userPhone = cleanPhone(tok.phone_number || "");
+  if (!userPhone && typeof db.collection("users").doc === "function") {
+    try {
+      const uSnap = await db.collection("users").doc(uid).get();
+      if (uSnap && uSnap.exists) {
+        const u = uSnap.data() || {};
+        userPhone = cleanPhone(u.phone || "");
+      }
+    } catch (_) {}
+  }
+
+  const snap = await db.collection("projects").limit(200).get();
+  const docs = snap && snap.docs ? snap.docs : [];
+  const projects = [];
+
+  for (const d of docs) {
+    const p = (typeof d.data === "function" ? d.data() : d) || {};
+    const pUid = p.clientUid ? String(p.clientUid).trim() : "";
+    const pEmail = cleanEmail(p.email || p.clientEmail || "");
+    const pPhone = cleanPhone(p.phone || p.clientPhone || "");
+    const owns = (pUid && pUid === uid) ||
+      (verifiedEmail && pEmail && pEmail === verifiedEmail) ||
+      (userPhone && pPhone && pPhone === userPhone);
+    if (!owns) continue;
+
+    projects.push({
+      projectId: p.projectId || d.id,
+      businessName: p.businessName || "Website Project",
+      package: p.package || p.packageName || "PackZen Digital",
+      status: p.status || "discovery",
+      carePlanStatus: p.carePlanStatus || "offered",
+      totalAmount: Number(p.amount ?? p.totalAmount) || 0,
+      advancePaid: Number(p.advancePaid ?? p.paidAmount) || 0,
+      balanceDue: Number(p.balanceDue) || 0,
+      milestones: Array.isArray(p.milestones)
+        ? p.milestones.map((m) => ({
+            name: m && m.name ? String(m.name) : "Milestone",
+            status: m && m.status ? String(m.status) : "pending",
+            date: (m && m.date) || null
+          }))
+        : [],
+      deliveryLinks: p.deliveryLinks && typeof p.deliveryLinks === "object"
+        ? {
+            staging: p.deliveryLinks.staging || null,
+            live: p.deliveryLinks.live || null
+          }
+        : {},
+      revisionsMax: Number(p.revisionsMax) || 2,
+      createdAtMs: Number(p.createdAtMs) || null
+    });
+  }
+
+  projects.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+  return { ok: true, projects };
+}
+
 module.exports = {
   createDigitalProject,
   updateDigitalProjectMilestone,
   updateDigitalProject,
+  getCustomerDigitalProjects,
   validateProjectInput,
   cleanPhone,
   cleanEmail,

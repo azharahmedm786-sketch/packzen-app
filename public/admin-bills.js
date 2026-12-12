@@ -36,7 +36,7 @@
       '<div style="font-weight:700;margin:12px 0 6px">Items</div><div id="bRows"></div>' +
       '<button type="button" class="btn-export" onclick="pzBillAddRow()">+ Add item</button>' +
       '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:12px">' +
-      field("bDisc", "Discount (₹)", "number", "0") + field("bTax", "GST % (only if GST-registered)", "number", "0") +
+      field("bDisc", "Discount (₹)", "number", "0") + field("bTax", "GST % (only if GST-registered)", "number", (window.PackZenPricing && window.PackZenPricing.config && window.PackZenPricing.config.tax && window.PackZenPricing.config.tax.gstEnabled) ? String(window.PackZenPricing.config.tax.gstPercent || 0) : "0") +
       '<label style="font-size:.82rem;font-weight:600">Payment<select id="bStatus" class="status-sel" style="display:block;width:100%;margin-top:4px"><option value="unpaid">Unpaid</option><option value="partial">Partly paid</option><option value="paid">Paid in full</option></select></label>' +
       field("bPaid", "Amount received (₹)", "number", "0") +
       '<label style="font-size:.82rem;font-weight:600">Method<select id="bMethod" class="status-sel" style="display:block;width:100%;margin-top:4px">' + METHODS.map(function (m) { return "<option>" + m + "</option>"; }).join("") + '</select></label>' +

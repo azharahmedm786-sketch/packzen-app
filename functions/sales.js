@@ -54,11 +54,15 @@ async function createSentQuote(data, context, deps) {
   if (!q || !q.valid || !(q.finalTotal > 0)) throw new SalesError("failed-precondition", "Couldn't price this move — check the addresses.");
   const token = newToken(), nowMs = deps.now();
   const b = q.breakdown || {};
+  const advancePercent = Number(q.paymentOptions && q.paymentOptions.advancePercent) || 15;
+  const advance = (q.paymentOptions && Number.isFinite(Number(q.paymentOptions.advanceAmount)))
+    ? Number(q.paymentOptions.advanceAmount)
+    : Math.round(q.finalTotal * (advancePercent / 100));
   const doc = {
     token, leadId: str(data.leadId, 128) || null, size: data.size, sizeLabel: SIZE_LABEL[data.size],
     customerName: det.name, phone: det.phone, date: det.date, timeSlot: det.timeSlot, note: det.note,
     pickup: qi.pickup, drop: qi.drop, quoteInput: Object.assign({}, qi, { km: q.km || qi.km || null }),
-    total: q.finalTotal, advance: Math.round(q.finalTotal * 0.1), discount: Number(b.discount) || 0, discountKind: b.discountKind || null,
+    total: q.finalTotal, advance, advancePercent, discount: Number(b.discount) || 0, discountKind: b.discountKind || null,
     km: (b.km || qi.km || null), extras: { acCount: qi.acCount, tvMountCount: qi.tvMountCount, needCarpenter: qi.needCarpenter, needElectrician: qi.needElectrician, packingService: qi.packingService },
     opens: 0, firstOpenedAtMs: null, lastOpenedAtMs: null, status: "sent",
     createdBy: context.auth.uid, createdAtMs: nowMs, expiresAtMs: nowMs + 7 * 86400e3, createdAt: deps.serverTimestamp(),
@@ -75,9 +79,8 @@ async function createSentQuote(data, context, deps) {
 
   if (typeof deps.db.runTransaction === "function") {
     await deps.db.runTransaction(async (tx) => {
-      tx.set(quoteRef, doc);
+      // Read/enqueue outbox BEFORE any tx.set / tx.update (Firestore read-before-write rule)
       if (leadRef) {
-        tx.update(leadRef, leadUpdate);
         try {
           const producers = require("./automation-producers");
           await producers.emitLeadQualifiedTx(tx, deps.db, doc.leadId, {
@@ -91,6 +94,10 @@ async function createSentQuote(data, context, deps) {
           console.warn("Outbox enqueue notice (lead.qualified):", e.message);
         }
       }
+      tx.set(quoteRef, doc);
+      if (leadRef) {
+        tx.update(leadRef, leadUpdate);
+      }
     });
   } else {
     await quoteRef.set(doc);
@@ -101,7 +108,7 @@ async function createSentQuote(data, context, deps) {
   const url = "https://packzenblr.in/quote.html?t=" + token;
   const first = det.name.split(" ")[0];
   const message = `Hi ${first}, here's your PackZen quote for your ${SIZE_LABEL[data.size]} move on ${det.date}: Rs.${doc.total.toLocaleString("en-IN")} all-inclusive, fixed. See what's included and book here: ${url}`;
-  return { token, url, total: doc.total, advance: doc.advance, message };
+  return { token, url, total: doc.total, advance: doc.advance, advancePercent: doc.advancePercent, message };
 }
 
 /** Public: the customer opens their link. Only safe fields are returned. */
@@ -116,7 +123,7 @@ async function getSentQuote(data, deps) {
   if (q.leadId && firstOpen) await deps.db.collection("leads").doc(q.leadId).update({ quoteOpenedAtMs: nowMs }).catch(() => {});
   return {
     firstName: String(q.customerName || "").split(" ")[0], customerName: q.customerName, phone: q.phone, date: q.date, timeSlot: q.timeSlot || "",
-    sizeLabel: q.sizeLabel, pickup: q.pickup, drop: q.drop, total: q.total, advance: q.advance, discount: q.discount, discountKind: q.discountKind,
+    sizeLabel: q.sizeLabel, pickup: q.pickup, drop: q.drop, total: q.total, advance: q.advance, advancePercent: Number(q.advancePercent) || 15, discount: q.discount, discountKind: q.discountKind,
     extras: q.extras, quoteInput: q.quoteInput, expired, status: q.status,
   };
 }
@@ -127,10 +134,12 @@ function winbackPlan(leads, nowMs) {
     && /^[6-9]\d{9}$/.test(String(l.phone || ""))
     && ((nowMs - (l.lostAtMs || l.updatedAtMs || 0)) / 86400e3) >= 7 && ((nowMs - (l.lostAtMs || l.updatedAtMs || 0)) / 86400e3) < 10);
 }
-function winbackText(l) {
+function winbackText(l, pricing) {
   const first = String(l.name || "").split(" ")[0] || "there";
+  const miniPrice = Number(pricing && pricing.offers && pricing.offers.miniMove && pricing.offers.miniMove.price) || 1499;
+  const weekdayPct = Number(pricing && pricing.offers && pricing.offers.weekdaySaver && pricing.offers.weekdaySaver.percent) || 3;
   return /price|cost|expensive/i.test(String(l.lostReason || ""))
-    ? `Hi ${first}, PackZen here. If you're still planning your move: small moves start at Rs.1,499, and Tue-Thu moves get 3% off. See your exact price: packzenblr.in/?book=move`
+    ? `Hi ${first}, PackZen here. If you're still planning your move: small moves start at Rs.${miniPrice.toLocaleString("en-IN")}, and Tue-Thu moves get ${weekdayPct}% off. See your exact price: packzenblr.in/?book=move`
     : `Hi ${first}, PackZen here — sorry we missed each other. If you still need help with your move, see your exact price in 1 minute: packzenblr.in/?book=move or call 9945095453.`;
 }
 

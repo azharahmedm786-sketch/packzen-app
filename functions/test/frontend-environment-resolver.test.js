@@ -173,11 +173,14 @@ test("5.1 Production Firebase config matches packzen-e7539", () => {
 
 test("5.2 Staging Firebase config matches packzen-staging-3", () => {
   const cfg = PackZenEnv.getFirebaseConfig("packzen-staging-3.web.app");
+  const prod = PackZenEnv.getFirebaseConfig("packzenblr.in");
   assert.strictEqual(cfg.projectId, "packzen-staging-3");
   assert.strictEqual(cfg.authDomain, "packzen-staging-3.firebaseapp.com");
   assert.strictEqual(cfg.storageBucket, "packzen-staging-3.firebasestorage.app");
-  // Staging API key remains unprovisioned until Phase 3C setup
-  assert.strictEqual(cfg.apiKey, "");
+  assert.strictEqual(cfg.messagingSenderId, "109164432166");
+  assert.strictEqual(cfg.appId, "1:109164432166:web:8e0bd0d544e98a92294fe7");
+  assert.ok(typeof cfg.apiKey === "string" && cfg.apiKey.startsWith("AIza"), "Staging Web App apiKey must be configured");
+  assert.notStrictEqual(cfg.apiKey, prod.apiKey, "Staging must never reuse production Firebase apiKey");
 });
 
 // ── 6. No Live Razorpay Key in Staging ───────────────────────────────────────
@@ -276,7 +279,7 @@ test("9.2 Production checkout validation passes with live key", () => {
 // ── 10. No Hardcoded Production Function URLs in Code ────────────────────────
 console.log("\n10. Static Scan: No Uncontrolled Hardcoded Production Function URLs");
 
-test("10.1 Scans all frontend scripts for uncontrolled production endpoint URLs", () => {
+test("10.1 Scans all frontend scripts for uncontrolled production endpoint URLs (comments cannot hide fallbacks)", () => {
   function walk(dir) {
     let results = [];
     fs.readdirSync(dir).forEach((file) => {
@@ -295,20 +298,27 @@ test("10.1 Scans all frontend scripts for uncontrolled production endpoint URLs"
 
   for (const filePath of publicFiles) {
     const rel = path.relative(ROOT_DIR, filePath);
+    if (filePath.endsWith("env-config.js")) continue;
+
     const content = fs.readFileSync(filePath, "utf8");
     const lines = content.split("\n");
 
-    lines.forEach((line, idx) => {
-      // Ignore comments, env-config.js declaration, and approved hostname guard checks
-      if (line.includes("asia-south1-packzen-e7539.cloudfunctions.net")) {
-        const isGuarded =
-          line.includes("packzenblr.in") ||
-          line.includes("production:") ||
-          line.includes("functionsBaseUrl:") ||
-          filePath.endsWith("env-config.js");
-        if (!isGuarded) {
-          violations.push(`${rel}:${idx + 1}: ${line.trim()}`);
-        }
+    lines.forEach((rawLine, idx) => {
+      // Strip single-line comments so trailing comments like `// packzenblr.in` can never mask a fallback URL
+      const lineWithoutComment = rawLine.replace(/\/\/.*$/, "");
+      const isCspWildcardOnly =
+        filePath.endsWith(".html") &&
+        rawLine.includes("Content-Security-Policy") &&
+        !lineWithoutComment.includes("packzen-e7539.cloudfunctions.net") &&
+        !lineWithoutComment.includes("packzen-staging-3.cloudfunctions.net");
+
+      if (isCspWildcardOnly) return;
+
+      if (
+        lineWithoutComment.includes("cloudfunctions.net") ||
+        rawLine.includes("packzen-e7539.cloudfunctions.net")
+      ) {
+        violations.push(`${rel}:${idx + 1}: ${rawLine.trim()}`);
       }
     });
   }
@@ -316,8 +326,77 @@ test("10.1 Scans all frontend scripts for uncontrolled production endpoint URLs"
   assert.strictEqual(
     violations.length,
     0,
-    `Found uncontrolled hardcoded production Function URLs:\n${violations.join("\n")}`
+    `Found uncontrolled hardcoded Cloud Function URLs:\n${violations.join("\n")}`
   );
+});
+
+test("10.2 Every public HTML page loads env-config.js before dependent runtime scripts", () => {
+  function walkHtml(dir) {
+    let results = [];
+    fs.readdirSync(dir).forEach((file) => {
+      const full = path.join(dir, file);
+      if (fs.statSync(full).isDirectory()) results = results.concat(walkHtml(full));
+      else if (file.endsWith(".html")) results.push(full);
+    });
+    return results;
+  }
+
+  const htmlFiles = walkHtml(path.join(ROOT_DIR, "public"));
+  assert.ok(htmlFiles.length >= 100, `Expected >= 100 public HTML files, found ${htmlFiles.length}`);
+
+  const dependentTokens = [
+    "firebase-config.js",
+    "pz-stability.js",
+    "pz-leads.js",
+    "pzchatbot.js",
+    "digital.js",
+    "catalog-booking.js",
+    "quote.js",
+    "script.js",
+    "window.PackZenEnv"
+  ];
+
+  const failures = [];
+  for (const filePath of htmlFiles) {
+    const rel = path.relative(ROOT_DIR, filePath);
+    const content = fs.readFileSync(filePath, "utf8");
+    const envIdx = content.indexOf("env-config.js");
+    if (envIdx === -1) {
+      failures.push(`${rel}: missing env-config.js`);
+      continue;
+    }
+    for (const token of dependentTokens) {
+      const depIdx = content.indexOf(token);
+      if (depIdx !== -1 && depIdx < envIdx) {
+        failures.push(`${rel}: ${token} appears before env-config.js`);
+      }
+    }
+  }
+
+  assert.strictEqual(failures.length, 0, `HTML env-config.js issues:\n${failures.join("\n")}`);
+});
+
+test("10.3 Client modules fail closed when PackZenEnv resolves unknown host to null", () => {
+  assert.strictEqual(PackZenEnv.getFunctionsBaseUrl("unknown-attacker.example"), null);
+  assert.strictEqual(PackZenEnv.getFunctionUrl("submitLead", "unknown-attacker.example"), null);
+  assert.strictEqual(PackZenEnv.getFirebaseConfig("unknown-attacker.example"), null);
+  assert.strictEqual(PackZenEnv.validateRazorpayCheckout("unknown-attacker.example").ok, false);
+
+  const guardedFiles = [
+    "public/catalog-booking.js",
+    "public/pz-leads.js",
+    "public/quote.js",
+    "public/script.js",
+    "public/digital/digital.js",
+    "public/pz-stability.js",
+    "public/pzchatbot.js",
+    "public/business.html",
+    "public/estimate.html"
+  ];
+  for (const rel of guardedFiles) {
+    const src = fs.readFileSync(path.join(ROOT_DIR, rel), "utf8");
+    assert.ok(!src.includes("asia-south1-packzen-e7539.cloudfunctions.net"), `${rel} must not contain production fallback URL`);
+  }
 });
 
 console.log("\n-------------------------------------------------------");

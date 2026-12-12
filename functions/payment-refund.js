@@ -41,8 +41,21 @@ class RefundError extends Error {
 function mapRzpStatus(s) { return s === "processed" ? "processed" : s === "failed" ? "failed" : "pending"; }
 
 /** Derived booking refund fields from the full set of refund records. */
+function onlinePaidPaiseFor(booking) {
+  const paidPaise = Math.round((Number(booking && booking.paid) || 0) * 100);
+  // Offline cash held by crew cannot be refunded back to Razorpay.
+  const cashPaise = Math.round((Number(booking && booking.cashCollected) || 0) * 100);
+  return Math.max(0, paidPaise - cashPaise);
+}
+
+function bookingOwnsPaymentId(b, paymentId) {
+  if (!b || !paymentId) return false;
+  if (b.paymentId === paymentId || b.balancePaymentId === paymentId) return true;
+  return Array.isArray(b.onlinePaymentIds) && b.onlinePaymentIds.includes(paymentId);
+}
+
 function deriveRefundState(booking, records) {
-  const paidPaise = Math.round(Number(booking.paid) * 100);
+  const paidPaise = onlinePaidPaiseFor(booking);
   let refunded = 0, pending = 0, anyFailed = false;
   for (const r of records) {
     if (r.status === "processed") refunded += r.amountPaise;
@@ -111,8 +124,8 @@ async function handleRefund(data, context, deps) {
       const bSnap = await tx.get(bookingRef);
       if (!bSnap.exists) throw new RefundError("not-found", "Booking not found.");
       const b = bSnap.data();
-      if (b.paymentId !== paymentId) throw new RefundError("failed-precondition", "That payment does not belong to this booking.");
-      if (typeof b.paid !== "number" || !(b.paid > 0)) throw new RefundError("failed-precondition", "This booking's payment record needs review before it can be refunded.", "no numeric paid (legacy)");
+      if (!bookingOwnsPaymentId(b, paymentId)) throw new RefundError("failed-precondition", "That payment does not belong to this booking.");
+      if (typeof b.paid !== "number" || !(onlinePaidPaiseFor(b) > 0)) throw new RefundError("failed-precondition", "This booking's online payment record needs review before it can be refunded.", "no refundable online paid");
       if ((b.currency || "INR") !== "INR") throw new RefundError("failed-precondition", "Unsupported currency.");
       if (!REFUNDABLE_STATUSES.has(b.paymentStatus)) throw new RefundError("failed-precondition", "This booking has nothing left to refund.", "paymentStatus " + b.paymentStatus);
       const records = await readRecords(tx, db, b.refundRecordIds);
@@ -157,10 +170,11 @@ async function handleRefund(data, context, deps) {
       if (rz) upd.razorpayRefundId = rz.id;
       if (failure) upd.failureReason = failure === "failed" ? "razorpay_rejected" : "outcome_unknown";
       delete upd._id;
+      const b = bSnap.data();
+      const existingRecords = await readRecords(tx, db, b.refundRecordIds);
+      const records = withRecord(existingRecords, recordId, upd);
       tx.set(recordRef, upd);
       if (rz) tx.set(db.collection(BY_RZP).doc(rz.id), { recordId });
-      const b = bSnap.data();
-      const records = withRecord(await readRecords(tx, db, b.refundRecordIds), recordId, upd);
       tx.update(bookingRef, deriveRefundState(b, records).fields);
     });
 
@@ -189,10 +203,25 @@ async function applyRefundEvent(deps, rf, event) {
   else if (rf.notes.bookingId && rf.notes.requestId) recordId = `${rf.notes.bookingId}__${rf.notes.requestId}`;
   let bookingIdHint = null;
   if (!recordId || !(await db.collection(REFUNDS).doc(recordId).get()).exists) {
-    const q = await db.collection(BOOKINGS).where("paymentId", "==", rf.payment_id).limit(2).get();
+    let q = await db.collection(BOOKINGS).where("paymentId", "==", rf.payment_id).limit(2).get();
+    if (!q.docs.length) {
+      q = await db.collection(BOOKINGS).where("balancePaymentId", "==", rf.payment_id).limit(2).get();
+    }
     if (q.docs.length !== 1) return q.docs.length ? "conflict" : "unmatched";
     bookingIdHint = q.docs[0].id;
-    recordId = `rzp_${rf.id}`;
+    const hintBooking = q.docs[0].data() || {};
+    // Match an unresolved/timeout admin refund record (status:"unknown" or "requested" without razorpayRefundId)
+    let matchedId = null;
+    for (const rid of hintBooking.refundRecordIds || []) {
+      const rs = await db.collection(REFUNDS).doc(rid).get();
+      if (!rs.exists) continue;
+      const rd = rs.data() || {};
+      if (!rd.razorpayRefundId && (rd.status === "unknown" || rd.status === "requested") && rd.paymentId === rf.payment_id && rd.amountPaise === rf.amount) {
+        matchedId = rid;
+        break;
+      }
+    }
+    recordId = matchedId || `rzp_${rf.id}`;
   }
   const recordRef = db.collection(REFUNDS).doc(recordId);
 
@@ -204,7 +233,7 @@ async function applyRefundEvent(deps, rf, event) {
     const bSnap = await tx.get(bookingRef);
     if (!bSnap.exists) return "unmatched";
     const b = bSnap.data();
-    if (b.paymentId !== rf.payment_id) return "conflict";
+    if (!bookingOwnsPaymentId(b, rf.payment_id)) return "conflict";
     if (cur && (cur.paymentId !== rf.payment_id || cur.amountPaise !== rf.amount || (cur.razorpayRefundId && cur.razorpayRefundId !== rf.id))) return "conflict";
 
     let upd;

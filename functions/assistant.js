@@ -101,18 +101,19 @@ function splitQuestions(text) {
 }
 
 const SERVICE_OF = { price_general: "moving", booking_how: "moving", vehicles: "moving", packing: "moving", fragile: "moving",
-  parcel: "parcel", home_services: "home_services", damage: "moving", reschedule: null };
+  parcel: "parcel", home_services: "home_services", appliance_repair: "home_services", website: "digital", damage: "moving", reschedule: null };
 
-function priceForSize(sizeKey) {
-  const p = KB.MOVE_PRICES[sizeKey];
+function priceForSize(sizeKey, ctx) {
+  const moves = (typeof KB.resolveLivePricing === "function" && ctx && ctx.pricing) ? KB.resolveLivePricing(ctx).moves : KB.MOVE_PRICES;
+  const p = moves[sizeKey];
   if (!p) return null;
   return `A ${p.label} move in Bangalore usually costs ${p.to ? KB.inr(p.from) + "–" + KB.inr(p.to) : "from " + KB.inr(p.from)} (we normally use a ${p.vehicle}). ` +
     "The exact amount depends on distance, floors/lift, packing and your items — the booking form shows the final price before you pay.";
 }
 
-function parcelQuote(km, kg) {
+function parcelQuote(km, kg, ctx) {
   // Two-wheeler parcel delivery is retired (Oct 2026): never quote a parcel price.
-  return KB.ENTRIES.find((e) => e.id === "parcel").answer();
+  return KB.ENTRIES.find((e) => e.id === "parcel").answer(ctx || {});
 }
 
 /**
@@ -151,8 +152,8 @@ function answer(text, ctx) {
     const isPriceQ = /\b(price|cost|charges|rate|quote|fare|how much|estimate|budget)\b/.test(norm) || /\bhow much\b/.test(part.toLowerCase());
 
     // Specific, data-driven answers first.
-    if (size && (isPriceQ || toks.length <= 3)) { replies.push(priceForSize(size)); intents.push("price_size"); service = "moving"; actions.push({ type: "book", label: "Get exact quote" }); continue; }
-    if (km && (/parcel|courier|package|deliver/.test(norm) || service === "parcel")) { replies.push(parcelQuote(km, kg)); intents.push("parcel_price"); service = "parcel"; continue; }
+    if (size && (isPriceQ || toks.length <= 3)) { replies.push(priceForSize(size, ctx)); intents.push("price_size"); service = "moving"; actions.push({ type: "book", label: "Get exact quote" }); continue; }
+    if (km && (/parcel|courier|package|deliver/.test(norm) || service === "parcel")) { replies.push(parcelQuote(km, kg, ctx)); intents.push("parcel_price"); service = "parcel"; continue; }
     if (isPriceQ && ctx.catalog && ctx.catalog.length) {
       const words = norm.split(" ").filter((w) => w.length > 2 && !STOP.has(w) && !["price", "cost", "charges", "rate", "much"].includes(w));
       const hit = ctx.catalog.find((c) => c.name && words.some((w) => c.name.toLowerCase().split(/\W+/).includes(w)) && c.name.toLowerCase() !== "local house shifting (within bangalore)");
@@ -163,7 +164,7 @@ function answer(text, ctx) {
       }
     }
     // Follow-up price question with remembered context ("how much?" after asking about parcels).
-    if (isPriceQ && toks.length <= 3 && service === "parcel") { replies.push(KB.ENTRIES.find((e) => e.id === "parcel").answer()); intents.push("parcel"); continue; }
+    if (isPriceQ && toks.length <= 3 && service === "parcel") { replies.push(KB.ENTRIES.find((e) => e.id === "parcel").answer(ctx)); intents.push("parcel"); continue; }
 
     let best = null, bestScore = 0;
     for (const e of KB.ENTRIES) { const s = scoreEntry(e, norm, toks); if (s > bestScore) { bestScore = s; best = e; } }

@@ -46,7 +46,8 @@ const categories = [
   { id: "moving",      name: "Moving Services",   icon: "🚚", displayOrder: 1, description: "Home, office and intercity relocation" },
   { id: "packing",     name: "Packing Services",  icon: "📦", displayOrder: 2, description: "Packing and unpacking with quality material tiers" },
   { id: "ac-services", name: "AC Services",       icon: "❄️", displayOrder: 3, description: "AC installation, uninstallation, servicing, gas refill and repair" },
-  { id: "appliances",  name: "Appliance Services",icon: "📺", displayOrder: 4, description: "TV mounting and appliance handling" },
+  { id: "digital",     name: "PackZen Digital",   icon: "💻", displayOrder: 4, description: "Websites, booking & e-commerce builds, and monthly care plans" },
+  { id: "appliances",  name: "Appliance Services",icon: "📺", displayOrder: 5, description: "TV mounting and appliance handling" },
   { id: "cleaning",    isActive: false, name: "Cleaning Services", icon: "\u{1F9F9}", displayOrder: 6, description: "Deep home, kitchen and bathroom cleaning" },
   { id: "handyman",    isActive: false, name: "Handyman Services", icon: "🛠️", displayOrder: 5, description: "Electrician, carpenter and plumber visits" },
   { id: "appliance-repair", name: "Washing Machine & Fridge", icon: "🧺", displayOrder: 7, description: "Washing machine and refrigerator repair, installation and gas refill" },
@@ -101,17 +102,28 @@ const movingPackages = [
   isActive: false,
 }));
 
-// Packing tiers — per-carton rates. Basic / Premium Bubble / Wooden Crating
-// match packagingTiers in pricing-engine-v2.js (20 / 35 / 60).
-// !! "Standard" (28) is a PLACEHOLDER — the engine has no Standard tier yet.
+// Confirmed PackZen Logistics packing packages & regular carton box (Dec 2026)
+// + legacy per-carton SKUs retained for compatibility; placeholder "Standard" (28) disabled.
 const packingPackages = [
-  { id: "packing-basic",    name: "Basic Packing",           basePrice: 20, displayOrder: 1, description: "Standard corrugated cartons and tape", includes: ["Corrugated cartons", "Tape & labelling"] },
-  { id: "packing-standard", name: "Standard Packing",        basePrice: 28, displayOrder: 2, description: "Cartons plus furniture wrapping and fragile care", includes: ["Corrugated cartons", "Furniture wrapping", "Fragile labelling"] },
-  { id: "packing-premium",  name: "Premium Bubble Packing",  basePrice: 35, displayOrder: 3, description: "3-layer bubble wrap and film for fragile items", includes: ["3-layer bubble wrap", "Stretch film", "Fragile-safe cartons"] },
-  { id: "packing-crating",  name: "Wooden Crating",          basePrice: 60, displayOrder: 4, description: "Wooden crating and waterproofing for high-value items", includes: ["Wooden crate", "Waterproofing", "Corner protection"] },
-].map((p) => ({ ...p, categoryId: "packing", pricingUnit: "per_carton", isActive: true }));
+  { id: "packing-5-single",   name: "Up to 5 items — Single layer",  basePrice: 1200, pricingUnit: "fixed",      isActive: true,  displayOrder: 1, description: "Single-layer stretch film packing for 1–5 items (no 30 kg limit)", includes: ["Stretch film only", "1–5 items", "No 30 kg weight limit"] },
+  { id: "packing-5-multi",    name: "Up to 5 items — Multi layer",   basePrice: 1800, pricingUnit: "fixed",      isActive: true,  displayOrder: 2, description: "Multi-layer foam sheet or bubble wrap + stretch film for 1–5 items (no 30 kg limit)", includes: ["Foam sheet or bubble wrap", "Outer stretch film", "1–5 items"] },
+  { id: "packing-10-single",  name: "Up to 10 items — Single layer", basePrice: 2400, pricingUnit: "fixed",      isActive: true,  displayOrder: 3, description: "Single-layer stretch film packing for 6–10 items (no 30 kg limit)", includes: ["Stretch film only", "6–10 items", "No 30 kg weight limit"] },
+  { id: "packing-10-multi",   name: "Up to 10 items — Multi layer",  basePrice: 3600, pricingUnit: "fixed",      isActive: true,  displayOrder: 4, description: "Multi-layer foam sheet or bubble wrap + stretch film for 6–10 items (no 30 kg limit)", includes: ["Foam sheet or bubble wrap", "Outer stretch film", "6–10 items"] },
+  { id: "packing-carton-box", name: "Regular Carton Box (1.5 × 2 ft)", basePrice: 60, pricingUnit: "per_carton", isActive: true,  displayOrder: 5, description: "Regular 1.5 × 2 ft carton box (additional to packing package)", includes: ["1.5 × 2 ft regular carton box", "Additional to package"] },
+  { id: "packing-basic",      name: "Basic Packing",                 basePrice: 20,   pricingUnit: "per_carton", isActive: true,  displayOrder: 11, description: "Standard corrugated cartons and tape", includes: ["Corrugated cartons", "Tape & labelling"] },
+  { id: "packing-standard",   name: "Standard Packing",              basePrice: 28,   pricingUnit: "per_carton", isActive: false, displayOrder: 12, description: "Retired placeholder tier", includes: ["Retired"] },
+  { id: "packing-premium",    name: "Premium Bubble Packing",        basePrice: 35,   pricingUnit: "per_carton", isActive: true,  displayOrder: 13, description: "3-layer bubble wrap and film for fragile items", includes: ["3-layer bubble wrap", "Stretch film", "Fragile-safe cartons"] },
+  { id: "packing-crating",    name: "Wooden Crating",                basePrice: 60,   pricingUnit: "per_carton", isActive: true,  displayOrder: 14, description: "Wooden crating and waterproofing for high-value items", includes: ["Wooden crate", "Waterproofing", "Corner protection"] },
+].map((p) => ({ ...p, categoryId: "packing" }));
 
-const packages = [...movingPackages, ...packingPackages];
+const digitalPackages = [
+  { id: "digital-starter",   name: "Starter Website Package",     basePrice: 7999,  displayOrder: 10, categoryId: "digital", pricingUnit: "fixed", description: "Up to 5 pages, mobile-first design, WhatsApp/call buttons & basic SEO" },
+  { id: "digital-growth",    name: "Business Growth Website",     basePrice: 14999, displayOrder: 11, categoryId: "digital", pricingUnit: "fixed", description: "Up to 10 pages, booking form, Google Business Profile & analytics setup" },
+  { id: "digital-ecommerce", name: "Advanced / Booking Website",  basePrice: 29999, displayOrder: 12, categoryId: "digital", pricingUnit: "starting_from", description: "Online bookings or catalog with Razorpay payments and admin panel" },
+  { id: "digital-care-plan", name: "Website Care Plan (Monthly)", basePrice: 999,   displayOrder: 13, categoryId: "digital", pricingUnit: "fixed", description: "SSL monitoring, backups, updates and small monthly content changes" },
+].map((p) => ({ ...p, isActive: true }));
+
+const packages = [...movingPackages, ...packingPackages, ...digitalPackages];
 
 // ── Add-ons ─────────────────────────────────────────────────────
 // Standalone prices approved 2026-10-11. (Inside a move, the moving engine still prices AC/TV add-ons itself.)

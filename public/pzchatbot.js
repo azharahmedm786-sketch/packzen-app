@@ -84,7 +84,7 @@
           "🖼️ PackZen Work Gallery\n\n" +
           "Explore genuine photos of our closed-container moving trucks, residential packing setups, and commercial office moves across Bangalore neighbourhoods.\n\n" +
           "Every relocation is handled by trained, polite crews with GPS tracking and damage protection up to ₹10,000.",
-        cta: { type: "link", label: "Explore Work Gallery →", href: "/gallery/" },
+        cta: { type: "link", label: "Explore Live Showcase →", href: "/digital/#work" },
         followUp: ["pricing", "booking_steps", "human"],
       },
 
@@ -114,7 +114,7 @@
   "🏠 PackZen Pricing Guide\n\n" +
   "• 1 RK — ₹2,150 onwards\n" +
   "• 1 BHK — ₹4,200 onwards\n" +
-  "• 2 BHK — ₹6,500 onwards\n" +
+  "• 2 BHK — ₹6,500+ truck base\n" +
   "• 3 BHK — ₹9,100 onwards\n" +
   "• 4 BHK — ₹11,000 onwards\n" +
   "• Villa — ₹14,000 onwards\n\n" +
@@ -759,29 +759,49 @@
     };
 
     var consentEl = document.getElementById("pzLeadConsent");
+    var formNode = document.querySelector(".pz-lead-form");
+    var submitBtn = document.getElementById("pzLeadSubmit");
     if (consentEl && consentEl.checked) {
-      // Server-side handoff: creates a support request + lead and alerts the team.
-      callFn("assistantSupportRequest", { name: name, phone: phone, message: (getLastUserMessage() || "Callback request").slice(0, 600), topic: "callback", consent: true })
-        .then(function (res) { if (res && res.message) appendMessage("bot", res.message); })
-        .catch(function (e) { appendMessage("bot", (e && e.message) || "We couldn't save your request — please WhatsApp or call us on " + CONFIG.supportPhone + "."); });
-    } else {
-      saveLeadToFirestore(leadDoc);
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Scheduling callback…"; }
+      showTyping();
+      // Server-side handoff: ONLY promise callback after supportRequests + leads creation succeeds.
+      callFn("assistantSupportRequest", {
+        name: name,
+        phone: phone,
+        message: (getLastUserMessage() || "Callback request").slice(0, 600),
+        topic: state.lastService || "callback",
+        consent: true
+      })
+        .then(function (res) {
+          hideTyping();
+          if (formNode) formNode.remove();
+          if (res && res.ok && res.message) {
+            appendMessage("bot", res.message);
+            pushHistory("assistant", res.message);
+            var waText = encodeURIComponent("Hi PackZen, I'm " + name + ". I requested a callback via the website assistant.");
+            appendMessage("bot", "You can also message our team on WhatsApp anytime.", {
+              whatsappLink: "https://wa.me/" + CONFIG.whatsappNumber + "?text=" + waText
+            });
+          } else {
+            appendMessage("bot", "We couldn't confirm your callback task right now — please call us directly on " + CONFIG.supportPhone + ".");
+          }
+          renderQuickReplies();
+        })
+        .catch(function (e) {
+          hideTyping();
+          if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "Request a Call Back"; }
+          appendMessage("bot", (e && e.message) || "We couldn't save your callback request — please WhatsApp or call us on " + CONFIG.supportPhone + ".");
+        });
+      return;
     }
 
-    var waText = encodeURIComponent(
+    saveLeadToFirestore(leadDoc);
+    var waText2 = encodeURIComponent(
       "Hi PackZen, I'm " + name + ". I was chatting with your website assistant and would like help with my move."
     );
-    var waLink = "https://wa.me/" + CONFIG.whatsappNumber + "?text=" + waText;
-
-    appendMessage(
-      "bot",
-      "Thanks, " + name + "! You can also message us right now on WhatsApp.",
-      { whatsappLink: waLink }
-    );
-
-    var formNode = document.querySelector(".pz-lead-form");
+    var waLink2 = "https://wa.me/" + CONFIG.whatsappNumber + "?text=" + waText2;
+    appendMessage("bot", "Thanks, " + name + "! Please tick the consent box if you'd like our team to call you back, or message us directly on WhatsApp.", { whatsappLink: waLink2 });
     if (formNode) formNode.remove();
-
     renderQuickReplies();
   }
 
@@ -918,8 +938,47 @@
   /* ======================================================================
      12. INIT
      ====================================================================== */
+  function syncFallbackPricing(pricing) {
+    if (!pricing || !pricing.vehicles) return;
+    try {
+      var hr = (pricing.labour && Number(pricing.labour.pricePerHelper)) || 400;
+      var vStart = function (id, fb) {
+        var v = pricing.vehicles[id];
+        return v ? Math.round(Number(v.baseFare || 0) + (Number(v.helpersIncluded || 0) * hr)) : fb;
+      };
+      var fmt = function (n) { return "₹" + Number(n).toLocaleString("en-IN"); };
+      var s1 = vStart("tata_ace", 2150), s2 = vStart("truck_14ft", 4200), s3 = vStart("truck_17ft", 6500), s4 = vStart("truck_22ft", 9100);
+      if (KB && KB.intents && KB.intents.pricing) {
+        var pp = pricing.packingPackages || {};
+        var pk5s = (pp.upTo5Single && pp.upTo5Single.price) || 1200;
+        var pk5m = (pp.upTo5Multi && pp.upTo5Multi.price) || 1800;
+        var pk10s = (pp.upTo10Single && pp.upTo10Single.price) || 2400;
+        var pk10m = (pp.upTo10Multi && pp.upTo10Multi.price) || 3600;
+        var cpx = (pricing.cartonBox && pricing.cartonBox.pricePerBox) || 60;
+        KB.intents.pricing.reply =
+          "🏠 PackZen Pricing Guide\n\n" +
+          "• 1 RK — " + fmt(s1) + " onwards\n" +
+          "• 1 BHK — " + fmt(s2) + " onwards\n" +
+          "• 2 BHK — " + fmt(s3) + "+ truck base\n" +
+          "• 3 BHK — " + fmt(s4) + " onwards\n\n" +
+          "📦 Packing Packages (No 30 kg limit):\n" +
+          "• 1–5 items: " + fmt(pk5s) + " Single-Layer / " + fmt(pk5m) + " Multi-Layer\n" +
+          "• 6–10 items: " + fmt(pk10s) + " Single-Layer / " + fmt(pk10m) + " Multi-Layer\n" +
+          "• Regular carton (1.5 × 2 ft): " + fmt(cpx) + "/box\n\n" +
+          "Final cost depends on distance, furniture quantity, floor charges, lift availability and packing service.\n" +
+          "Use our Instant Quote form to get an exact server-verified price instantly.";
+      }
+    } catch (_) {}
+  }
+
   function init() {
     if (document.getElementById("pz-chat-root")) return; // prevent double-injection
+    if (window.PackZenPricingSync && typeof window.PackZenPricingSync.getConfig === "function") {
+      syncFallbackPricing(window.PackZenPricingSync.getConfig());
+    }
+    window.addEventListener("packzen:pricing-synced", function (e) {
+      if (e && e.detail && e.detail.pricing) syncFallbackPricing(e.detail.pricing);
+    });
     buildWidget();
     wireEvents();
     restoreHistory();

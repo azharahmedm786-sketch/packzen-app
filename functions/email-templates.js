@@ -323,4 +323,4 @@ const TEMPLATES = {
   feedback_request: feedbackRequest
 };
 
-module.exports = { TEMPLATES, esc, money };
+module.exports = { TEMPLATES, esc, money, renderShell, BRAND };

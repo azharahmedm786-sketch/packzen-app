@@ -199,26 +199,34 @@ async function handleAssign(data, context, deps) {
     const warnings = reasons.filter((r) => !BLOCKING.has(r) && !OVERRIDABLE.has(r)).concat(driver.profile ? [] : ["no_profile"]);
 
     const startMin = engine.slotStartMin(b.shiftTime);
-    tx.update(bRef, {
-      driverUid, driverName: (u.data() || {}).name || "Driver", driverPhone: (u.data() || {}).phone || "",
-      status: "assigned",
-      assignment: { method: "manual", by: caller, byRole: callerIsAdmin ? "admin" : "advisor", at: deps.now(), previousDriverUid: prevUid, override: needsOverride.length ? { reasons: needsOverride, reason: overrideReason } : null,
-                    warnings, engineVersion: engine.ENGINE_VERSION },
-    });
-    if (sRef) tx.set(sRef, { driverUid, date, jobs: Object.assign({}, liveLock, { [bookingId]: startMin }), updatedAt: deps.now() }); // stale entries pruned
-    if (prevSRef && prevS && prevS.exists) { const j = Object.assign({}, (prevS.data() || {}).jobs || {}); delete j[bookingId]; tx.set(prevSRef, Object.assign({}, prevS.data(), { jobs: j, updatedAt: deps.now() })); }
-    tx.update(uRef, { currentBooking: bookingId });
-    if (prevU && prevU.exists && (prevU.data() || {}).currentBooking === bookingId) tx.update(prevURef, { currentBooking: null });
 
-    // PackZen 3.0: Enqueue booking.assigned & partner.assigned events atomically
+    // PackZen 3.0: Enqueue booking.assigned & partner.assigned events BEFORE writes (Firestore read-before-write rule)
     try {
+      const outbox = require("./automation-outbox");
       const producers = require("./automation-producers");
       const dName = (u.data() || {}).name || "Driver";
       const dPhone = (u.data() || {}).phone || "";
       const nowMs = deps.now();
-      await producers.emitBookingAssignedTx(tx, db, bookingId, b, { driverUid, name: dName, phone: dPhone }, nowMs);
-      await producers.emitPartnerAssignedTx(tx, db, driverUid, b.bookingRef || bookingId, { name: dName, phone: dPhone, pickup: b.pickup, date }, nowMs);
+      await outbox.enqueueOutboxBatchTx(tx, db, [
+        producers.buildBookingAssignedEvent(bookingId, b, { driverUid, name: dName, phone: dPhone }, nowMs),
+        producers.buildPartnerAssignedEvent(driverUid, b.bookingRef || bookingId, { name: dName, phone: dPhone, pickup: b.pickup, date }, nowMs)
+      ]);
     } catch (err) {}
+
+    const assignUpd = {
+      driverUid, driverName: (u.data() || {}).name || "Driver", driverPhone: (u.data() || {}).phone || "",
+      status: "assigned",
+      assignment: { method: "manual", by: caller, byRole: callerIsAdmin ? "admin" : "advisor", at: deps.now(), previousDriverUid: prevUid, override: needsOverride.length ? { reasons: needsOverride, reason: overrideReason } : null,
+                    warnings, engineVersion: engine.ENGINE_VERSION },
+    };
+    // Strip any legacy plaintext deliveryOtp field when assigning (D15 least-privilege OTP handling)
+    if (b.deliveryOtp !== undefined) assignUpd.deliveryOtp = null;
+    if (b.deliveryOTP !== undefined) assignUpd.deliveryOTP = null;
+    tx.update(bRef, assignUpd);
+    if (sRef) tx.set(sRef, { driverUid, date, jobs: Object.assign({}, liveLock, { [bookingId]: startMin }), updatedAt: deps.now() }); // stale entries pruned
+    if (prevSRef && prevS && prevS.exists) { const j = Object.assign({}, (prevS.data() || {}).jobs || {}); delete j[bookingId]; tx.set(prevSRef, Object.assign({}, prevS.data(), { jobs: j, updatedAt: deps.now() })); }
+    tx.update(uRef, { currentBooking: bookingId });
+    if (prevU && prevU.exists && (prevU.data() || {}).currentBooking === bookingId) tx.update(prevURef, { currentBooking: null });
 
     return { ok: true, warnings, overridden: needsOverride };
   });

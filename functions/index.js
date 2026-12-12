@@ -28,7 +28,9 @@ const opsAlerts = require("./ops-alerts");
 const completionOtp = require("./completion-otp");
 const { claimPending } = require("./queue-claim");
 const { validRequestId } = require("./catalog-pricing");
-const { isCallerAdmin, staffRoleOf } = require("./staff-customer");
+const { isCallerAdmin, staffRoleOf, resolveCustomer } = require("./staff-customer");
+const partnerMgmt = require("./partner-management");
+const internalBooking = require("./internal-booking");
 /* ============================================================
    SEND SMS VIA MSG91
    Triggered whenever a new doc is added to /smsQueue
@@ -179,6 +181,9 @@ function sendMsg91SMS(authKey, senderId, mobile, message) {
       });
     });
 
+    req.setTimeout(15000, () => {
+      req.destroy(new Error("MSG91 request timed out after 15000ms"));
+    });
     req.on("error", reject);
     req.write(postData);
     req.end();
@@ -270,14 +275,10 @@ exports.retryWhatsApp = functions
 
 const Razorpay = require("razorpay");
 const PackZenPricing = require("./pricing-engine-v2.js");
+const { createGuardedRazorpay, PaymentEnvironmentError } = require("./payment-environment-guard");
+const { createCorsMiddleware, isCorsOriginAllowed, PRODUCTION_PAYMENT_ORIGINS, PRODUCTION_CONFIG_ORIGINS } = require("./cors-policy");
 
-const cors = require("cors")({
-  origin: [
-    "https://packzenblr.in",
-    "https://www.packzenblr.in",
-    "http://localhost:5000"
-  ]
-});
+const cors = createCorsMiddleware(require("cors"), PRODUCTION_PAYMENT_ORIGINS);
 
 // Returns { km, originAddress, destinationAddress } — Google's formatted addresses
 // (which carry the pincode) are used for the service-area check.
@@ -302,6 +303,62 @@ async function getGoogleMapsDistance(pickup, drop) {
   return (await getGoogleMapsRoute(pickup, drop)).km;
 }
 
+const PRICING_CONFIG_MOD = require("./pricing-config");
+
+async function getServerPaymentConfig(db = admin.firestore()) {
+  const cfg = await PRICING_CONFIG_MOD.loadPricingConfig(db, { logger: functions.logger });
+  return {
+    advancePercent: cfg.advancePercent,
+    fullPaymentDiscount: cfg.fullPaymentDiscount,
+    fullConfig: cfg
+  };
+}
+
+function applyPaymentConfig(quote, paymentCfg) {
+  if (!quote || !quote.valid || !quote.paymentOptions) return quote;
+  const baseAdv = Number(PackZenPricing.config && PackZenPricing.config.payment && PackZenPricing.config.payment.advancePercent) || 15;
+  const baseDisc = Number(PackZenPricing.config && PackZenPricing.config.payment && PackZenPricing.config.payment.fullPaymentDiscount);
+  const rawAdv = Number(paymentCfg && paymentCfg.advancePercent);
+  const rawDisc = Number(paymentCfg && paymentCfg.fullPaymentDiscount);
+  const cfg = {
+    advancePercent: Number.isFinite(rawAdv) && rawAdv >= 5 && rawAdv <= 50 ? Math.round(rawAdv) : baseAdv,
+    fullPaymentDiscount: Number.isFinite(rawDisc) && rawDisc >= 0 && rawDisc <= 5000 ? Math.round(rawDisc) : (Number.isFinite(baseDisc) ? baseDisc : 200),
+  };
+  const grandTotal = Number(quote.paymentOptions.grandTotal ?? quote.finalTotal) || 0;
+  const advanceAmount = Math.round(grandTotal * (cfg.advancePercent / 100));
+  const fullOnlineAmount = Math.round(Math.max(grandTotal - cfg.fullPaymentDiscount, 0));
+  quote.paymentOptions = Object.assign({}, quote.paymentOptions, {
+    grandTotal,
+    advancePercent: cfg.advancePercent,
+    advanceAmount,
+    fullOnlineAmount,
+    atDropAmount: grandTotal - advanceAmount,
+  });
+  return quote;
+}
+
+exports.getPublicPricingConfig = functions
+  .region("asia-south1")
+  .https.onRequest(async (req, res) => {
+    const origin = String(req.headers.origin || "");
+    if (isCorsOriginAllowed(origin, PRODUCTION_CONFIG_ORIGINS)) {
+      res.set("Access-Control-Allow-Origin", origin);
+      res.set("Vary", "Origin");
+    }
+    res.set("Access-Control-Allow-Methods", "GET, OPTIONS");
+    res.set("Access-Control-Allow-Headers", "Content-Type");
+    if (req.method === "OPTIONS") return res.status(204).send("");
+    if (req.method !== "GET") return res.status(405).json({ ok: false, error: "Method not allowed" });
+    const [fullCfg, catalog] = await Promise.all([
+      PRICING_CONFIG_MOD.loadPricingConfig(admin.firestore(), { logger: functions.logger }),
+      PRICING_CONFIG_MOD.loadPublicCatalogPrices(admin.firestore(), { logger: functions.logger }),
+    ]);
+    const payment = { advancePercent: fullCfg.advancePercent, fullPaymentDiscount: fullCfg.fullPaymentDiscount };
+    const pricing = PRICING_CONFIG_MOD.publicSnapshot(fullCfg);
+    res.set("Cache-Control", "public, max-age=60");
+    return res.status(200).json({ ok: true, payment, pricing, catalog });
+  });
+
 // P0: discounts are server-authoritative (promo.js). Only quoteInput.promoCode is
 // honoured; any client promoDiscount/total is discarded before pricing.
 const promo = require("./promo");
@@ -310,9 +367,15 @@ const serviceArea = require("./service-area");
 
 async function calculateServerQuote(quoteInput, pickup, drop, opts) {
   quoteInput = Object.assign({}, quoteInput);
+  // Security: never allow client payloads to force the -10% "highwayExpress" multiplier
+  if (quoteInput.trafficZone === "highwayExpress") {
+    quoteInput.trafficZone = "normal";
+  }
   // Offers that depend on the move date (weekday saver) use the BOOKING's date,
-  // never a date the browser put in the price input.
+  // never a date the browser put in the price input, and never a date in the past.
   quoteInput.moveDate = (opts && typeof opts.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(opts.date)) ? opts.date : "";
+  const todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+  if (quoteInput.moveDate && quoteInput.moveDate < todayIst) quoteInput.moveDate = "";
   // Pricing integrity: distance always comes from the server. If Maps can't
   // measure the route we refuse to price rather than fall back to 0 km.
   const route = await getGoogleMapsRoute(pickup, drop);
@@ -343,19 +406,43 @@ async function calculateServerQuote(quoteInput, pickup, drop, opts) {
      throw new Error("Unknown vehicle ID.");
   }
 
+  const fullCfg = await PRICING_CONFIG_MOD.loadPricingConfig(admin.firestore(), { logger: functions.logger });
   const calc = async (qi) => {
-    const validation = PackZenPricing.validateInput(qi);
+    const validation = PackZenPricing.validateInput(qi, fullCfg);
     if (!validation.valid) {
       throw new Error("Validation error: " + validation.errors.join(", "));
     }
-    const quote = PackZenPricing.calculateQuote(qi);
+    const quote = PackZenPricing.calculateQuote(qi, fullCfg);
     if (!quote.valid) {
       throw new Error("Pricing error: " + quote.errors.join(", "));
     }
-    return quote;
+    if (quote.requiresManualQuote) {
+      throw new Error("Manual assessment required for packing >10 items or oversized/fragile items — please request a custom quotation.");
+    }
+    const qOut = applyPaymentConfig(quote, fullCfg.payment);
+    if (fullCfg.paymentBounds) qOut.paymentBounds = fullCfg.paymentBounds;
+    return qOut;
   };
   return promo.priceWithPromo(quoteInput, calc, { db: admin.firestore(), now: () => Date.now(), uid: (opts && opts.uid) || null });
 }
+
+exports.calculatePackingQuote = functions
+  .region("asia-south1")
+  .https.onRequest(async (req, res) => {
+    const origin = String(req.headers.origin || "");
+    if (isCorsOriginAllowed(origin, PRODUCTION_CONFIG_ORIGINS)) {
+      res.set("Access-Control-Allow-Origin", origin);
+      res.set("Vary", "Origin");
+    }
+    res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.set("Access-Control-Allow-Headers", "Content-Type");
+    if (req.method === "OPTIONS") return res.status(204).send("");
+    if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Method not allowed" });
+    const body = req.body && req.body.data ? req.body.data : (req.body || {});
+    const fullCfg = await PRICING_CONFIG_MOD.loadPricingConfig(admin.firestore(), { logger: functions.logger });
+    const result = PackZenPricing.calculatePackingQuote(body, fullCfg);
+    return res.status(result.valid ? 200 : 400).json(Object.assign({ ok: !!result.valid }, result));
+  });
 
 
 /**
@@ -590,6 +677,7 @@ exports.createBooking = functions
     }
 
     finalPayload.customerUid = context.auth.uid;
+    finalPayload.division = "logistics";
     finalPayload.total = quote.finalTotal;
     finalPayload.distance = quote.km;
     finalPayload.originalTotal = quote.finalTotal;
@@ -612,8 +700,50 @@ exports.createBooking = functions
 
     // Legacy client write path (no requestId)
     if (!requestId) {
-      const docRef = await db.collection("bookings").add(finalPayload);
-      return { docId: docRef.id, total: quote.finalTotal, duplicate: false };
+      const legacyRef = db.collection("bookings").doc();
+      if (typeof db.runTransaction === "function") {
+        const refInput = bookingDetails && (bookingDetails.partnerRef || bookingDetails.partnerId || bookingDetails.referralCode);
+        await db.runTransaction(async (tx) => {
+          const promoRef = (quote.promo && quote.promo.kind === "promo" && quote.promo.code) ? db.collection("promos").doc(quote.promo.code) : null;
+          const promoSnap = promoRef ? await tx.get(promoRef) : null;
+          if (promoSnap && promoSnap.exists) {
+            const pd = promoSnap.data() || {};
+            const max = Number(pd.max), used = Number(pd.used || 0);
+            if (Number.isFinite(max) && max > 0 && used >= max) {
+              throw new functions.https.HttpsError("failed-precondition", "This promo code has reached its usage limit.");
+            }
+          }
+          if (refInput) {
+            try {
+              const pAttr = await partnerMgmt.readPartnerAttributionTx(tx, db, { referralCode: refInput, partnerId: refInput });
+              if (pAttr) {
+                const cCalc = partnerMgmt.calculateCommissionFromRule(pAttr.commissionConfig, {
+                  division: "logistics", serviceType: finalPayload.moveType || "house_shifting", finalAgreedAmount: quote.finalTotal
+                });
+                Object.assign(finalPayload, {
+                  partnerDocId: pAttr.partnerDocId, partnerUid: pAttr.partnerUid, partnerId: pAttr.partnerId,
+                  partnerName: pAttr.partnerName, referralCode: pAttr.referralCode, attributionSource: "partner_booking",
+                  commissionRuleSnapshot: cCalc, commissionAmount: cCalc.commissionAmount, commissionStatus: "pending"
+                });
+              }
+            } catch (_) {}
+          }
+          try {
+            const producers = require("./automation-producers");
+            await producers.emitBookingCreatedTx(tx, db, legacyRef.id, finalPayload, Date.now());
+          } catch (err) {
+            functions.logger.warn("Outbox legacy booking.created notice:", err.message);
+          }
+          tx.set(legacyRef, finalPayload);
+          if (promoSnap && promoSnap.exists) {
+            const pd = promoSnap.data() || {};
+            tx.update(promoRef, { used: (Number(pd.used) || 0) + 1 });
+          }
+        });
+      } else {
+        await legacyRef.set(finalPayload);
+      }
+      return { docId: legacyRef.id, total: quote.finalTotal, duplicate: false };
     }
 
     // Modern idempotent client: Atomic transaction on bookingIdempotency/{uid}_{requestId}
@@ -639,7 +769,42 @@ exports.createBooking = functions
         };
       }
 
-      // Write idempotency record and booking atomically
+      const promoRef = (quote.promo && quote.promo.kind === "promo" && quote.promo.code) ? db.collection("promos").doc(quote.promo.code) : null;
+      const promoSnap = promoRef ? await tx.get(promoRef) : null;
+      if (promoSnap && promoSnap.exists) {
+        const pd = promoSnap.data() || {};
+        const max = Number(pd.max), used = Number(pd.used || 0);
+        if (Number.isFinite(max) && max > 0 && used >= max) {
+          throw new functions.https.HttpsError("failed-precondition", "This promo code has reached its usage limit.");
+        }
+      }
+
+      const refInput = bookingDetails && (bookingDetails.partnerRef || bookingDetails.partnerId || bookingDetails.referralCode);
+      if (refInput) {
+        try {
+          const pAttr = await partnerMgmt.readPartnerAttributionTx(tx, db, { referralCode: refInput, partnerId: refInput });
+          if (pAttr) {
+            const cCalc = partnerMgmt.calculateCommissionFromRule(pAttr.commissionConfig, {
+              division: "logistics", serviceType: finalPayload.moveType || "house_shifting", finalAgreedAmount: quote.finalTotal
+            });
+            Object.assign(finalPayload, {
+              partnerDocId: pAttr.partnerDocId, partnerUid: pAttr.partnerUid, partnerId: pAttr.partnerId,
+              partnerName: pAttr.partnerName, referralCode: pAttr.referralCode, attributionSource: "partner_booking",
+              commissionRuleSnapshot: cCalc, commissionAmount: cCalc.commissionAmount, commissionStatus: "pending"
+            });
+          }
+        } catch (_) {}
+      }
+
+      // PackZen 3.0: Enqueue transactional booking.created event BEFORE writes (Firestore read-before-write rule)
+      try {
+        const producers = require("./automation-producers");
+        await producers.emitBookingCreatedTx(tx, db, newBookingRef.id, finalPayload, Date.now());
+      } catch (err) {
+        functions.logger.warn("Outbox booking.created notice:", err.message);
+      }
+
+      // Write idempotency record, promo usage and booking atomically
       tx.set(idemRef, {
         requestId,
         customerUid: context.auth.uid,
@@ -650,16 +815,11 @@ exports.createBooking = functions
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
         expiresAt: admin.firestore.Timestamp.fromMillis(Date.now() + 7 * 24 * 60 * 60 * 1000)
       });
-
-      tx.set(newBookingRef, finalPayload);
-
-      // PackZen 3.0: Enqueue transactional booking.created event
-      try {
-        const producers = require("./automation-producers");
-        await producers.emitBookingCreatedTx(tx, db, newBookingRef.id, finalPayload, Date.now());
-      } catch (err) {
-        functions.logger.warn("Outbox booking.created notice:", err.message);
+      if (promoSnap && promoSnap.exists) {
+        const pd = promoSnap.data() || {};
+        tx.update(promoRef, { used: (Number(pd.used) || 0) + 1 });
       }
+      tx.set(newBookingRef, finalPayload);
 
       return {
         docId: newBookingRef.id,
@@ -743,7 +903,7 @@ exports.advisorCreateBooking = functions.region("asia-south1").runWith({ secrets
     Object.assign(b, {
       bookingRef: "PKZ-" + Date.now().toString(36).toUpperCase().slice(-6),
       customerName: name, phone, email: email || null, pickup: String(d.pickup).slice(0, 300), drop: String(d.drop).slice(0, 300),
-      customerUid, source: "advisor", createdByStaff: { uid: context.auth.uid, email: context.auth.token.email || null, role },
+      customerUid, division: "logistics", source: "advisor", createdByStaff: { uid: context.auth.uid, email: context.auth.token.email || null, role },
       createdByAdvisor: context.auth.token.email || context.auth.uid,   // read by advisor → Advisor Stats
       advisorRequestId: requestId,
       total: quote.finalTotal, distance: quote.km, originalTotal: quote.finalTotal, quoteBreakdown: quote.breakdown,
@@ -753,17 +913,49 @@ exports.advisorCreateBooking = functions.region("asia-south1").runWith({ secrets
       paymentType: "pay_later", paid: 0, balanceDue: quote.finalTotal, paymentStatus: "unpaid", currency: "INR",
     });
     const ref = db.collection("bookings").doc();
-    // PackZen 3.0: Enqueue booking.created atomically with booking creation in transaction
+    const idemRef = requestId ? db.collection("advisorBookingIdempotency").doc(`mov_${requestId}`) : null;
+    // PackZen 3.0: Atomic idempotency + promo increment + read-before-write outbox enqueue
     if (typeof db.runTransaction === "function") {
-      await db.runTransaction(async (tx) => {
-        tx.set(ref, b);
+      const txRes = await db.runTransaction(async (tx) => {
+        if (idemRef) {
+          const idemSnap = await tx.get(idemRef);
+          if (idemSnap.exists) {
+            const ex = idemSnap.data();
+            return { docId: ex.bookingId, bookingRef: ex.bookingRef, total: ex.total, duplicate: true };
+          }
+        }
+        const promoRef = (quote.promo && quote.promo.kind === "promo" && quote.promo.code) ? db.collection("promos").doc(quote.promo.code) : null;
+        const promoSnap = promoRef ? await tx.get(promoRef) : null;
+        if (promoSnap && promoSnap.exists) {
+          const pd = promoSnap.data() || {};
+          const max = Number(pd.max), used = Number(pd.used || 0);
+          if (Number.isFinite(max) && max > 0 && used >= max) {
+            throw new functions.https.HttpsError("failed-precondition", "This promo code has reached its usage limit.");
+          }
+        }
         try {
           const producers = require("./automation-producers");
           await producers.emitBookingCreatedTx(tx, db, ref.id, b, Date.now());
         } catch (err) {
           functions.logger.warn("Outbox advisor booking.created notice:", err.message);
         }
+        if (idemRef) {
+          tx.set(idemRef, {
+            requestId,
+            bookingId: ref.id,
+            bookingRef: b.bookingRef,
+            total: b.total,
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        }
+        if (promoSnap && promoSnap.exists) {
+          const pd = promoSnap.data() || {};
+          tx.update(promoRef, { used: (Number(pd.used) || 0) + 1 });
+        }
+        tx.set(ref, b);
+        return null;
       });
+      if (txRes) return txRes;
     } else {
       await ref.set(b);
     }
@@ -787,21 +979,36 @@ function movePaymentDeps(extra) {
   }, extra);
 }
 
+function guardedRazorpayClient() {
+  return createGuardedRazorpay(Razorpay, RAZORPAY_KEY_ID.value(), RAZORPAY_KEY_SECRET.value(), {
+    logger: functions.logger,
+  });
+}
+
 exports.createRazorpayOrder = functions
   .region("asia-south1")
   .runWith({ secrets: [RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, GOOGLE_MAPS_KEY] })
   .https.onRequest((req, res) => cors(req, res, async () => {
     if (req.method === "OPTIONS") return res.status(204).send("");
     if (req.method !== "POST") return res.status(405).json({ success: false, code: "method_not_allowed", error: "Method not allowed." });
-    const razorpay = new Razorpay({ key_id: RAZORPAY_KEY_ID.value(), key_secret: RAZORPAY_KEY_SECRET.value() });
+    let razorpay;
+    try {
+      razorpay = guardedRazorpayClient();
+    } catch (e) {
+      if (e instanceof PaymentEnvironmentError) {
+        return res.status(e.status).json({ success: false, code: "payment_environment_error", error: e.publicMessage });
+      }
+      throw e;
+    }
     const out = await movePayment.handleCreateOrder(req, movePaymentDeps({
       rateLimit: (uid, r) => rateLimit.consumeAll(admin.firestore(), [
         Object.assign({ scope: "moveOrderUid", subject: uid }, rateLimit.LIMITS.moveOrderUid),
         Object.assign({ scope: "moveOrderIp", subject: rateLimit.clientIp(r) }, rateLimit.LIMITS.moveOrderIp),
       ], functions.logger),
       quote: (quoteInput, pickup, drop, opts) => calculateServerQuote(quoteInput, pickup, drop, opts),
-      normalize: (quoteInput) => {
-        const v = PackZenPricing.validateInput(quoteInput);
+      normalize: async (quoteInput) => {
+        const fullCfg = await PRICING_CONFIG_MOD.loadPricingConfig(admin.firestore(), { logger: functions.logger });
+        const v = PackZenPricing.validateInput(quoteInput, fullCfg);
         return v && v.data ? v.data : quoteInput;
       },
       createOrder: (o) => razorpay.orders.create(o),
@@ -815,7 +1022,15 @@ exports.verifyRazorpayPayment = functions
   .https.onRequest((req, res) => cors(req, res, async () => {
     if (req.method === "OPTIONS") return res.status(204).send("");
     if (req.method !== "POST") return res.status(405).json({ success: false, code: "method_not_allowed", error: "Method not allowed." });
-    const razorpay = new Razorpay({ key_id: RAZORPAY_KEY_ID.value(), key_secret: RAZORPAY_KEY_SECRET.value() });
+    let razorpay;
+    try {
+      razorpay = guardedRazorpayClient();
+    } catch (e) {
+      if (e instanceof PaymentEnvironmentError) {
+        return res.status(e.status).json({ success: false, code: "payment_environment_error", error: e.publicMessage });
+      }
+      throw e;
+    }
     const out = await movePayment.handleVerifyPayment(req, movePaymentDeps({
       keySecret: RAZORPAY_KEY_SECRET.value(),
       fetchPayment: (paymentId) => razorpay.payments.fetch(paymentId),
@@ -853,7 +1068,13 @@ exports.reconcileRazorpayPayments = functions
   .pubsub.schedule("every 60 minutes")
   .timeZone("Asia/Kolkata")
   .onRun(async () => {
-    const razorpay = new Razorpay({ key_id: RAZORPAY_KEY_ID.value(), key_secret: RAZORPAY_KEY_SECRET.value() });
+    let razorpay;
+    try {
+      razorpay = guardedRazorpayClient();
+    } catch (e) {
+      if (e instanceof PaymentEnvironmentError) return null;
+      throw e;
+    }
     await paymentWebhook.reconcilePendingPayments(movePaymentDeps({
       fetchOrderPayments: async (orderId) => {
         const r = await razorpay.orders.fetchPayments(orderId);
@@ -869,7 +1090,15 @@ exports.adminRefundPayment = functions
   .region("asia-south1")
   .runWith({ secrets: [RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET] })
   .https.onCall(async (data, context) => {
-    const razorpay = new Razorpay({ key_id: RAZORPAY_KEY_ID.value(), key_secret: RAZORPAY_KEY_SECRET.value() });
+    let razorpay;
+    try {
+      razorpay = guardedRazorpayClient();
+    } catch (e) {
+      if (e instanceof PaymentEnvironmentError) {
+        throw new functions.https.HttpsError(e.httpsCode, e.publicMessage);
+      }
+      throw e;
+    }
     return paymentRefund.handleRefund(data, context, movePaymentDeps({
       isAdmin: async (ctx) => isCallerAdmin(admin, ctx),
       createRefund: (paymentId, opts) => razorpay.payments.refund(paymentId, opts),
@@ -942,6 +1171,7 @@ exports.adminUpsertDriverProfile = functions.region("asia-south1").https.onCall(
 const partnerReview = require("./partner-review");
 exports.adminReviewPartner = functions.region("asia-south1").https.onCall(async (data, context) => {
   const deps = Object.assign(staffDeps(), {
+    assignPartnerId: true,
     notify: async ({ phone, name, approved, reason }) => {
       if (!/^[6-9]\d{9}$/.test(String(phone || ""))) return;
       const message = approved
@@ -984,15 +1214,16 @@ const balancePay = require("./balance-payment");
 function customerCallable(handler) {
   return async (data, context) => {
     try {
-      const razorpay = new Razorpay({ key_id: RAZORPAY_KEY_ID.value(), key_secret: RAZORPAY_KEY_SECRET.value() });
+      const razorpay = guardedRazorpayClient();
       return await handler(data, context, {
         db: admin.firestore(), now: () => Date.now(), logger: functions.logger, keyId: RAZORPAY_KEY_ID.value(),
         keySecret: RAZORPAY_KEY_SECRET.value(), signatureMatches: require("./move-payment")._internal.signatureMatches,
         createOrder: (o) => razorpay.orders.create(o), fetchPayment: (id) => razorpay.payments.fetch(id),
       });
     } catch (e) {
+      if (e instanceof PaymentEnvironmentError) throw new functions.https.HttpsError(e.httpsCode, e.publicMessage);
       if (e instanceof balancePay.BalancePayError) throw new functions.https.HttpsError(e.code, e.publicMessage);
-      functions.logger.error("balance_payment_error", { message: String(e && e.message).slice(0, 160) });
+      functions.logger.error("balance_payment_error", { code: e && e.code ? String(e.code).slice(0, 40) : "internal" });
       throw new functions.https.HttpsError("internal", "Something went wrong. Please try again.");
     }
   };
@@ -1129,6 +1360,7 @@ Object.assign(exports, assistantExports);
  * 2. Uses attemptOperationalAlertClaim which enforces alertClaimId ownership tracking.
  */
 exports.reconcileDeadLetterAlerts = functions.region("asia-south1")
+  .runWith({ secrets: [...BREVO_SECRETS] })
   .pubsub.schedule("every 30 minutes")
   .timeZone("Asia/Kolkata")
   .onRun(async () => {
@@ -1195,13 +1427,11 @@ exports.processOutboxQueue = functions.region("asia-south1")
   });
 
 /**
- * Meta WhatsApp Cloud API Webhook Endpoint (Deferred)
- * Excluded from active exports until genuine Meta WhatsApp credentials are provisioned.
- * All adapter logic and HMAC signature verification in channel-whatsapp.js is fully preserved.
+ * Meta WhatsApp Cloud API Webhook Endpoint
+ * Safe deploy posture: reads runtime env via getWhatsAppConfig() so missing Secret Manager
+ * secrets fail closed at request time without blocking firebase deploy.
  */
-/*
 const {
-  WHATSAPP_SECRETS,
   verifyWebhookSignature,
   handleWebhookGet,
   processWebhookBody,
@@ -1209,11 +1439,11 @@ const {
 } = require("./channel-whatsapp");
 
 exports.whatsappWebhook = functions.region("asia-south1")
-  .runWith({ secrets: WHATSAPP_SECRETS })
   .https.onRequest(async (req, res) => {
     const config = getWhatsAppConfig();
 
     if (req.method === "GET") {
+      if (!config.verifyToken) return res.status(503).send("WhatsApp webhook not configured");
       const result = handleWebhookGet(req.query, config.verifyToken);
       if (result.status === 200) {
         return res.status(200).send(result.challenge);
@@ -1222,6 +1452,10 @@ exports.whatsappWebhook = functions.region("asia-south1")
     }
 
     if (req.method === "POST") {
+      if (!config.appSecret) {
+        functions.logger.warn("whatsapp_webhook_unconfigured");
+        return res.status(503).json({ ok: false, error: "WhatsApp webhook secret not configured" });
+      }
       const signatureHeader = req.headers["x-hub-signature-256"];
       if (!signatureHeader) {
         functions.logger.warn("whatsapp_webhook_missing_signature");
@@ -1236,7 +1470,15 @@ exports.whatsappWebhook = functions.region("asia-south1")
       }
 
       const db = admin.firestore();
-      const processResults = await processWebhookBody(req.body, { db });
+      const assistantMod = require("./assistant");
+      const pricingMod = require("./pricing-config");
+      const processResults = await processWebhookBody(req.body, {
+        db,
+        onInboundText: async ({ from, text }) => {
+          const pricing = await pricingMod.loadPricingConfig(db, { logger: functions.logger }).catch(() => null);
+          return assistantMod.answer(text, { signedIn: false, pricing, catalog: [] });
+        }
+      });
       functions.logger.info("whatsapp_webhook_processed", processResults);
 
       return res.status(200).json({ status: "ok" });
@@ -1244,7 +1486,6 @@ exports.whatsappWebhook = functions.region("asia-south1")
 
     return res.status(405).send("Method Not Allowed");
   });
-*/
 
 /**
  * PackZen 3.0 — Phase 2D: Automation Control Center Callables
@@ -1383,6 +1624,21 @@ exports.updateDigitalProject = functions.region("asia-south1").https.onCall(asyn
   }
 });
 
+exports.getCustomerDigitalProjects = functions.region("asia-south1").https.onCall(async (data, context) => {
+  if (!context.auth || !context.auth.uid) {
+    throw new functions.https.HttpsError("unauthenticated", "Please sign in to view your Digital projects.");
+  }
+  try {
+    return await digitalProjects.getCustomerDigitalProjects(admin.firestore(), data || {}, context);
+  } catch (err) {
+    functions.logger.error("customer_digital_projects_error", err.message);
+    if (err.message.startsWith("UNAUTHENTICATED")) {
+      throw new functions.https.HttpsError("unauthenticated", err.message);
+    }
+    throw new functions.https.HttpsError("internal", "Could not load Digital projects.");
+  }
+});
+
 /**
  * PackZen 3.0 — Phase 4B: Owner Command Center & Unified Profile Callables
  * Strictly protected by isCallerAdmin verified owner check.
@@ -1430,6 +1686,76 @@ exports.adminGetOwnerActionStream = functions.region("asia-south1").https.onCall
     return await unifiedCommand.getOwnerActionStream(db, data || {});
   } catch (err) {
     functions.logger.error("owner_action_stream_error", err.message);
+    throw new functions.https.HttpsError("internal", err.message);
+  }
+});
+
+exports.adminRecordLedgerEntry = functions.region("asia-south1").https.onCall(async (data, context) => {
+  const isAdmin = await isCallerAdmin(admin, context);
+  if (!isAdmin) {
+    throw new functions.https.HttpsError("permission-denied", "Owner authorization required to record ledger entries.");
+  }
+  try {
+    return await unifiedCommand.recordLedgerEntry(admin.firestore(), data || {}, context);
+  } catch (err) {
+    functions.logger.error("record_ledger_entry_error", err.message);
+    if (err.message.startsWith("INVALID_")) {
+      throw new functions.https.HttpsError("invalid-argument", err.message);
+    }
+    throw new functions.https.HttpsError("internal", err.message);
+  }
+});
+
+exports.adminUpsertServicePartner = functions.region("asia-south1").https.onCall(async (data, context) => {
+  const isAdmin = await isCallerAdmin(admin, context);
+  if (!isAdmin) {
+    throw new functions.https.HttpsError("permission-denied", "Owner authorization required to manage service partners.");
+  }
+  try {
+    return await unifiedCommand.upsertServicePartner(admin.firestore(), data || {}, context);
+  } catch (err) {
+    functions.logger.error("upsert_service_partner_error", err.message);
+    if (err.message.startsWith("PARTNER_NOT_FOUND")) {
+      throw new functions.https.HttpsError("not-found", err.message);
+    }
+    if (err.message.startsWith("INVALID_")) {
+      throw new functions.https.HttpsError("invalid-argument", err.message);
+    }
+    throw new functions.https.HttpsError("internal", err.message);
+  }
+});
+
+exports.adminUpdateLeadEcosystem = functions.region("asia-south1").https.onCall(async (data, context) => {
+  const isAdmin = await isCallerAdmin(admin, context);
+  if (!isAdmin) {
+    throw new functions.https.HttpsError("permission-denied", "Owner authorization required to update leads.");
+  }
+  try {
+    return await unifiedCommand.updateLeadEcosystem(admin.firestore(), data || {}, context);
+  } catch (err) {
+    functions.logger.error("update_lead_ecosystem_error", err.message);
+    if (err.message.startsWith("LEAD_NOT_FOUND")) {
+      throw new functions.https.HttpsError("not-found", err.message);
+    }
+    if (err.message.startsWith("INVALID_")) {
+      throw new functions.https.HttpsError("invalid-argument", err.message);
+    }
+    throw new functions.https.HttpsError("internal", err.message);
+  }
+});
+
+exports.adminAddProspect = functions.region("asia-south1").https.onCall(async (data, context) => {
+  const isAdmin = await isCallerAdmin(admin, context);
+  if (!isAdmin) {
+    throw new functions.https.HttpsError("permission-denied", "Owner authorization required to record prospects.");
+  }
+  try {
+    return await unifiedCommand.addProspectRecord(admin.firestore(), data || {}, context);
+  } catch (err) {
+    functions.logger.error("add_prospect_error", err.message);
+    if (err.message.startsWith("INVALID_")) {
+      throw new functions.https.HttpsError("invalid-argument", err.message);
+    }
     throw new functions.https.HttpsError("internal", err.message);
   }
 });
@@ -1510,6 +1836,117 @@ exports.adminGetSystemHealthReport = functions.region("asia-south1").https.onCal
     throw new functions.https.HttpsError("internal", err.message);
   }
 });
+
+/**
+ * PackZen 3.0 — Central Admin Pricing Config Save & Audit History Callables
+ */
+exports.adminSavePricingConfig = functions.region("asia-south1").https.onCall(async (data, context) => {
+  try {
+    return await PRICING_CONFIG_MOD.handleSavePricingConfig(data, context, {
+      db: admin.firestore(),
+      isAdmin: (ctx) => isCallerAdmin(admin, ctx),
+      serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+      now: () => Date.now()
+    });
+  } catch (err) {
+    if (err instanceof PRICING_CONFIG_MOD.PricingConfigError) {
+      throw new functions.https.HttpsError(err.code, err.publicMessage);
+    }
+    functions.logger.error("save_pricing_config_error", err && err.message);
+    throw new functions.https.HttpsError("internal", "Could not save pricing configuration.");
+  }
+});
+
+exports.adminGetPricingHistory = functions.region("asia-south1").https.onCall(async (data, context) => {
+  try {
+    return await PRICING_CONFIG_MOD.handleGetPricingHistory(data, context, {
+      db: admin.firestore(),
+      isAdmin: (ctx) => isCallerAdmin(admin, ctx)
+    });
+  } catch (err) {
+    if (err instanceof PRICING_CONFIG_MOD.PricingConfigError) {
+      throw new functions.https.HttpsError(err.code, err.publicMessage);
+    }
+    functions.logger.error("get_pricing_history_error", err && err.message);
+    throw new functions.https.HttpsError("internal", "Could not load pricing history.");
+  }
+});
+
+/**
+ * PackZen 3.0 — Partner ID Management & Internal Booking Manager Callables
+ */
+function buildPartnerDeps() {
+  return {
+    db: admin.firestore(),
+    isAdmin: (ctx) => isCallerAdmin(admin, ctx),
+    staffRole: (ctx) => staffRole(ctx),
+    serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+    now: () => Date.now(),
+    resolvePartnerAccount: async ({ name, phone, email }, staffUid) => {
+      const res = await resolveCustomer(admin, { name, phone, email }, staffUid);
+      return { uid: res && res.customerUid, accountCreated: !!(res && res.accountCreated), setPasswordLink: (res && res.setPasswordLink) || null };
+    }
+  };
+}
+
+function partnerCallable(fn) {
+  return functions.region("asia-south1").https.onCall(async (data, context) => {
+    try {
+      return await fn(data, context, buildPartnerDeps());
+    } catch (err) {
+      if (err instanceof partnerMgmt.PartnerError) {
+        throw new functions.https.HttpsError(err.code, err.publicMessage);
+      }
+      functions.logger.error("partner_management_error", err && err.message);
+      throw new functions.https.HttpsError("internal", "Partner operation failed.");
+    }
+  });
+}
+
+exports.adminManagePartnerCategories = partnerCallable(partnerMgmt.handleManagePartnerCategories);
+exports.adminCreatePartner           = partnerCallable(partnerMgmt.handleCreatePartner);
+exports.adminUpdatePartner           = partnerCallable(partnerMgmt.handleUpdatePartner);
+exports.adminListPartners            = partnerCallable(partnerMgmt.handleListPartners);
+exports.adminManageCommission        = partnerCallable(partnerMgmt.handleManageCommission);
+exports.adminRecordPartnerPayout     = partnerCallable(partnerMgmt.handleRecordPartnerPayout);
+exports.getPartnerPortalSummary      = partnerCallable(partnerMgmt.handleGetPartnerPortalSummary);
+
+function buildInternalBookingDeps() {
+  return {
+    db: admin.firestore(),
+    isAdmin: (ctx) => isCallerAdmin(admin, ctx),
+    staffRole: (ctx) => staffRole(ctx),
+    serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+    increment: (n) => admin.firestore.FieldValue.increment(n),
+    now: () => Date.now(),
+    resolveCustomer: (cust, staffUid) => resolveCustomer(admin, cust, staffUid),
+    emitOutboxTx: async (tx, db, bookingId, doc, nowMs) => {
+      const producers = require("./automation-producers");
+      await producers.emitBookingCreatedTx(tx, db, bookingId, doc, nowMs);
+    }
+  };
+}
+
+function internalBookingCallable(fn) {
+  return functions.region("asia-south1").https.onCall(async (data, context) => {
+    try {
+      return await fn(data, context, buildInternalBookingDeps());
+    } catch (err) {
+      if (err instanceof internalBooking.InternalBookingError || err instanceof partnerMgmt.PartnerError) {
+        throw new functions.https.HttpsError(err.code, err.publicMessage);
+      }
+      functions.logger.error("internal_booking_error", err && err.message);
+      throw new functions.https.HttpsError("internal", "Internal booking operation failed.");
+    }
+  });
+}
+
+exports.adminSearchCustomers                = internalBookingCallable(internalBooking.handleSearchCustomers);
+exports.adminCreateInternalBooking          = internalBookingCallable(internalBooking.handleCreateInternalBooking);
+exports.adminEditInternalBooking            = internalBookingCallable(internalBooking.handleEditInternalBooking);
+exports.adminRecordInternalPaymentAdjustment = internalBookingCallable(internalBooking.handleRecordInternalPaymentAdjustment);
+exports.adminGetBookingDetail               = internalBookingCallable(internalBooking.handleGetBookingDetail);
+exports.adminGetInternalBookingDashboard    = internalBookingCallable(internalBooking.handleGetInternalBookingDashboard);
 
 // Idempotency helpers export for testing & validation
 exports._idempotency = {

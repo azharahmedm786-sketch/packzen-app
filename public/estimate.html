@@ -26,6 +26,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=Geist:wght@400..700&display=swap">
   <link rel="stylesheet" href="parcel.css?v=1">
   <link rel="stylesheet" href="pz-premium.css?v=15d">
+  <script src="/env-config.js?v=2"></script>
 </head>
 <body>
 <header class="pc-top">
@@ -64,7 +65,8 @@
 <script>
 (function () {
   "use strict";
-  var FN = (window.PackZenEnv && window.PackZenEnv.getFunctionUrl("submitLead")) || "https://asia-south1-packzen-e7539.cloudfunctions.net/submitLead"; // packzenblr.in production endpoint
+  var FN = (window.PackZenEnv && typeof window.PackZenEnv.getFunctionUrl === "function" && window.PackZenEnv.getFunctionUrl("submitLead")) ||
+    (window.ENV && typeof window.ENV.getFunctionUrl === "function" && window.ENV.getFunctionUrl("submitLead")) || null;
   var form = document.getElementById("pzForm"), err = document.getElementById("pzErr"), btn = document.getElementById("pzSubmit");
   var d = form.querySelector("[name=date]"); if (d) d.min = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
   form.addEventListener("submit", function (e) {
@@ -73,6 +75,7 @@
     var phone = f.phone.replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
     if (f.name.length < 2) { err.textContent = "Please enter your name."; return; }
     if (!/^[6-9]\d{9}$/.test(phone)) { err.textContent = "Please enter a valid 10-digit mobile number."; return; }
+    if (!FN) { err.textContent = "Enquiry service is unavailable in this environment. Please call 9945095453."; return; }
     var notes = Object.keys(f).filter(function (k) { return ["name","phone","area","date","website"].indexOf(k) < 0 && f[k]; }).map(function (k) { return k + ": " + f[k]; }).join(" | ");
     btn.disabled = true; btn.textContent = "Sending…";
     fetch(FN, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: {
@@ -95,5 +98,6 @@
 <script src="pz-leads.js?v=13" defer></script>
 <link rel="stylesheet" href="pzchatbot.css?v=7">
 <script src="pzchatbot.js?v=12" defer></script>
+<script src="/pz-pricing-sync.js?v=1" defer></script>
 </body>
 </html>

@@ -22,17 +22,21 @@ const Razorpay = require("razorpay");
 const { defineSecret } = require("firebase-functions/params");
 const { BREVO_SECRETS } = require("./brevo-client");
 const { priceCart, validateDetails, validRequestId } = require("./catalog-pricing");
+const { loadPricingConfig } = require("./pricing-config");
+const partnerMgmt = require("./partner-management");
 const mp = require("./move-payment");
 const { handleCreateServiceOrder } = require("./catalog-payment");
 const rateLimit = require("./rate-limit");
 const opsAlerts = require("./ops-alerts");
+const { createGuardedRazorpay, PaymentEnvironmentError } = require("./payment-environment-guard");
+const { createCorsMiddleware } = require("./cors-policy");
 
 const RAZORPAY_KEY_ID = defineSecret("RAZORPAY_KEY_ID");
 const RAZORPAY_KEY_SECRET = defineSecret("RAZORPAY_KEY_SECRET");
 
 const REGION = "asia-south1";
 const ALLOWED_ORIGINS = ["https://packzenblr.in", "https://www.packzenblr.in", "http://localhost:5000"];
-const cors = require("cors")({ origin: ALLOWED_ORIGINS });
+const cors = createCorsMiddleware(require("cors"), ALLOWED_ORIGINS);
 
 const COLL = { services: "services", packages: "packages", addons: "addons", categories: "serviceCategories" };
 const RETIRED_CATEGORIES = ["handyman", "painting"];
@@ -91,8 +95,13 @@ function bookingLines(lines) {
 // Common booking document. Uses the same pickup/drop/moveType/total fields the
 // existing dashboards read, so catalog bookings appear everywhere automatically.
 function buildBooking({ uid, requestId, details, cart, status, paid, paymentType, paymentStatus, extra }) {
+  const lines = bookingLines(cart.lines);
+  const isPackingCatalog = lines.length > 0 && lines.every((l) =>
+    l.categoryId === "packing" || (typeof l.id === "string" && (l.id.startsWith("pack-") || l.id === "carton-box"))
+  );
   return Object.assign({
     bookingType: "service",
+    division: isPackingCatalog ? "logistics" : "home_services",
     bookingRef: newBookingRef(),
     requestId,
     customerUid: uid,
@@ -106,7 +115,13 @@ function buildBooking({ uid, requestId, details, cart, status, paid, paymentType
     shiftTimeLabel: details.timeSlotLabel,
     moveType: "service",
     remarks: details.notes,
+    applianceType: details.applianceType || "",
+    applianceModel: details.applianceModel || "",
+    issueSummary: details.issueSummary || "",
     items: bookingLines(cart.lines),
+    taxableSubtotal: Number(cart.taxableSubtotal) || 0,
+    taxAmount: Number(cart.taxAmount) || 0,
+    taxPercent: Number(cart.taxPercent) || 0,
     total: cart.estimatedTotal,
     totalIsEstimate: cart.hasEstimateItems || cart.hasQuoteItems,
     needsQuote: cart.hasQuoteItems,
@@ -126,12 +141,14 @@ async function authUid(req) {
   catch (e) { return null; }
 }
 
-function prepare(db, data) {
-  return loadCatalog(db, data && data.items).then((catalog) => {
-    const cart = priceCart(catalog, data && data.items);
-    const det = validateDetails(data && data.details);
-    return { cart, det };
-  });
+async function prepare(db, data) {
+  const [catalog, pricingCfg] = await Promise.all([
+    loadCatalog(db, data && data.items),
+    loadPricingConfig(db).catch(() => null),
+  ]);
+  const cart = priceCart(catalog, data && data.items, pricingCfg && pricingCfg.tax);
+  const det = validateDetails(data && data.details);
+  return { cart, det };
 }
 
 /* ── 1. Pay-later booking / quote request ───────────────────── */
@@ -153,13 +170,6 @@ exports.createServiceBooking = functions
     ], functions.logger);
     if (!rl.ok) throw new functions.https.HttpsError("resource-exhausted", "Too many bookings in a short time. Please wait a few minutes.");
 
-    const dup = await db.collection("bookings")
-      .where("requestId", "==", data.requestId).where("customerUid", "==", uid).limit(1).get();
-    if (!dup.empty) {
-      const b = dup.docs[0].data();
-      return { docId: dup.docs[0].id, bookingRef: b.bookingRef, status: b.status, total: b.total, needsQuote: !!b.needsQuote, duplicate: true };
-    }
-
     const { cart, det } = await prepare(db, data);
     if (!cart.ok) throw new functions.https.HttpsError("invalid-argument", cart.errors.join(" "));
     if (!det.ok) throw new functions.https.HttpsError("invalid-argument", det.errors.join(" "));
@@ -175,8 +185,63 @@ exports.createServiceBooking = functions
       paid: 0, paymentType: "pay_later", paymentStatus: "unpaid",
       extra: { balanceDue: cart.estimatedTotal, currency: "INR" },
     });
-    const ref = await db.collection("bookings").add(booking);
-    return { docId: ref.id, bookingRef: booking.bookingRef, status, total: booking.total, needsQuote: booking.needsQuote };
+
+    // Atomic transaction with bookingIdempotency lock + read-before-write outbox emission
+    const idemRef = db.collection("bookingIdempotency").doc(`${uid}_${data.requestId}`);
+    const newRef = db.collection("bookings").doc();
+    const rawPartnerRef = (data && (data.partnerRef || data.partnerId || (data.details && (data.details.partnerRef || data.details.partnerId || data.details.referralCode)))) || "";
+    const txOut = await db.runTransaction(async (tx) => {
+      const idemSnap = await tx.get(idemRef);
+      if (idemSnap.exists) {
+        const ex = idemSnap.data();
+        return { docId: ex.bookingId, bookingRef: ex.bookingRef, status: ex.status, total: ex.total, needsQuote: !!ex.needsQuote, duplicate: true };
+      }
+      if (rawPartnerRef) {
+        try {
+          const pAttr = await partnerMgmt.readPartnerAttributionTx(tx, db, { referralCode: rawPartnerRef, partnerId: rawPartnerRef });
+          if (pAttr) {
+            const cCalc = partnerMgmt.calculateCommissionFromRule(pAttr.commissionConfig, {
+              division: booking.division || "home_services", serviceType: "service", finalAgreedAmount: booking.total
+            });
+            Object.assign(booking, {
+              partnerDocId: pAttr.partnerDocId, partnerUid: pAttr.partnerUid, partnerId: pAttr.partnerId,
+              partnerName: pAttr.partnerName, referralCode: pAttr.referralCode, attributionSource: "partner_booking",
+              commissionRuleSnapshot: cCalc, commissionAmount: cCalc.commissionAmount, commissionStatus: "pending"
+            });
+          }
+        } catch (_) {}
+      }
+      try {
+        const outbox = require("./automation-outbox");
+        const producers = require("./automation-producers");
+        const nowMs = Date.now();
+        await outbox.enqueueOutboxBatchTx(tx, db, [
+          producers.buildBookingCreatedEvent(newRef.id, booking, nowMs, { source: "catalog-booking.createServiceBooking" }),
+          producers.buildHomeServiceRequestedEvent(newRef.id, {
+            service: "home_services",
+            serviceLabel: "Home Services Booking",
+            name: booking.customerName,
+            phone: booking.phone,
+            area: booking.pickup,
+            date: booking.date
+          }, nowMs, { source: "catalog-booking.createServiceBooking" })
+        ]);
+      } catch (err) {}
+
+      tx.set(idemRef, {
+        requestId: data.requestId,
+        customerUid: uid,
+        bookingId: newRef.id,
+        bookingRef: booking.bookingRef,
+        status,
+        total: booking.total,
+        needsQuote: !!booking.needsQuote,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      tx.set(newRef, booking);
+      return { docId: newRef.id, bookingRef: booking.bookingRef, status, total: booking.total, needsQuote: booking.needsQuote, duplicate: false };
+    });
+    return txOut;
   });
 
 /* ── 1b. Staff ("advisor") booking of home services for a customer ─────────────
@@ -193,16 +258,17 @@ exports.advisorCreateServiceBooking = functions
     const db = admin.firestore();
     const rl = await rateLimit.consumeAll(db, [Object.assign({ scope: "advisorBooking", subject: context.auth.uid }, { limit: 60, windowMs: 10 * 60 * 1000 })], functions.logger);
     if (!rl.ok) throw new functions.https.HttpsError("resource-exhausted", "Too many requests. Please wait a minute.");
-    const catalog = await loadCatalog(db, data && data.items);
-    const cart = priceCart(catalog, data && data.items);
+    const [catalog, pricingCfg] = await Promise.all([
+      loadCatalog(db, data && data.items),
+      loadPricingConfig(db).catch(() => null),
+    ]);
+    const cart = priceCart(catalog, data && data.items, pricingCfg && pricingCfg.tax);
     if (!cart.ok) throw new functions.https.HttpsError("invalid-argument", cart.errors.join(" "));
     if (data && data.op === "quote") {
       return { total: cart.estimatedTotal, needsQuote: !!(cart.hasQuoteItems || cart.hasEstimateItems), lines: bookingLines(cart.lines) };
     }
     if (!data || data.op !== "create") throw new functions.https.HttpsError("invalid-argument", "Unknown action.");
     if (!validRequestId(data.requestId)) throw new functions.https.HttpsError("invalid-argument", "Missing request id.");
-    const dup = await db.collection("bookings").where("requestId", "==", data.requestId).where("source", "==", "advisor").limit(1).get();
-    if (!dup.empty) { const b = dup.docs[0].data(); return { docId: dup.docs[0].id, bookingRef: b.bookingRef, status: b.status, total: b.total, duplicate: true }; }
     const det = validateDetails(data.details);
     if (!det.ok) throw new functions.https.HttpsError("invalid-argument", det.errors.join(" "));
     const c = SC.cleanContact(det.value);
@@ -215,27 +281,46 @@ exports.advisorCreateServiceBooking = functions
     Object.assign(booking, { source: "advisor", createdByStaff: { uid: context.auth.uid, email: (context.auth.token || {}).email || null, role },
       createdByAdvisor: (context.auth.token || {}).email || context.auth.uid, leadSource: String(data.leadSource || "").slice(0, 40) || null });
     const ref = db.collection("bookings").doc();
+    const idemRef = db.collection("advisorBookingIdempotency").doc(`svc_${data.requestId}`);
 
-    // PackZen 3.0: Enqueue booking.created & home_service.requested events atomically with booking
+    // PackZen 3.0: Transaction with atomic idempotency + read-before-write outbox enqueue
     if (typeof db.runTransaction === "function") {
-      await db.runTransaction(async (tx) => {
-        tx.set(ref, booking);
+      const txRes = await db.runTransaction(async (tx) => {
+        const idemSnap = await tx.get(idemRef);
+        if (idemSnap.exists) {
+          const ex = idemSnap.data();
+          return { docId: ex.bookingId, bookingRef: ex.bookingRef, status: ex.status, total: ex.total, duplicate: true };
+        }
         try {
+          const outbox = require("./automation-outbox");
           const producers = require("./automation-producers");
           const nowMs = Date.now();
-          await producers.emitBookingCreatedTx(tx, db, ref.id, booking, nowMs);
-          await producers.emitHomeServiceRequestedTx(tx, db, ref.id, {
-            service: "home_services",
-            serviceLabel: "Home Services Booking",
-            name: booking.customerName,
-            phone: booking.phone,
-            area: booking.serviceAddress,
-            date: booking.date
-          }, nowMs);
+          await outbox.enqueueOutboxBatchTx(tx, db, [
+            producers.buildBookingCreatedEvent(ref.id, booking, nowMs, { source: "catalog-booking.advisorCreateServiceBooking" }),
+            producers.buildHomeServiceRequestedEvent(ref.id, {
+              service: "home_services",
+              serviceLabel: "Home Services Booking",
+              name: booking.customerName,
+              phone: booking.phone,
+              area: booking.pickup,
+              date: booking.date
+            }, nowMs, { source: "catalog-booking.advisorCreateServiceBooking" })
+          ]);
         } catch (err) {
           functions.logger.warn("Outbox advisor service booking notice:", err.message);
         }
+        tx.set(idemRef, {
+          requestId: data.requestId,
+          bookingId: ref.id,
+          bookingRef: booking.bookingRef,
+          status,
+          total: booking.total,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        tx.set(ref, booking);
+        return null;
       });
+      if (txRes) return txRes;
     } else {
       await ref.set(booking);
     }
@@ -271,10 +356,19 @@ exports.createServiceRazorpayOrder = functions
   .https.onRequest((req, res) => cors(req, res, async () => {
     if (req.method === "OPTIONS") return res.status(204).send("");
     if (req.method !== "POST") return res.status(405).json({ success: false, error: "Method not allowed." });
-    const razorpay = new Razorpay({ key_id: RAZORPAY_KEY_ID.value(), key_secret: RAZORPAY_KEY_SECRET.value() });
+    let razorpay;
+    try {
+      razorpay = createGuardedRazorpay(Razorpay, RAZORPAY_KEY_ID.value(), RAZORPAY_KEY_SECRET.value(), { logger: functions.logger });
+    } catch (e) {
+      if (e instanceof PaymentEnvironmentError) {
+        return res.status(e.status).json({ success: false, code: "payment_environment_error", error: e.publicMessage });
+      }
+      throw e;
+    }
     const db = admin.firestore();
     const out = await handleCreateServiceOrder(req, Object.assign(paymentDeps(razorpay), {
       loadCatalog: (items) => loadCatalog(db, items),
+      loadTaxConfig: () => loadPricingConfig(db).then((c) => c && c.tax).catch(() => null),
       priceCart, validateDetails, validRequestId,
       createOrder: (o) => razorpay.orders.create(o),
     }));
@@ -293,7 +387,15 @@ exports.verifyServiceRazorpayPayment = functions
   .https.onRequest((req, res) => cors(req, res, async () => {
     if (req.method === "OPTIONS") return res.status(204).send("");
     if (req.method !== "POST") return res.status(405).json({ success: false, error: "Method not allowed." });
-    const razorpay = new Razorpay({ key_id: RAZORPAY_KEY_ID.value(), key_secret: RAZORPAY_KEY_SECRET.value() });
+    let razorpay;
+    try {
+      razorpay = createGuardedRazorpay(Razorpay, RAZORPAY_KEY_ID.value(), RAZORPAY_KEY_SECRET.value(), { logger: functions.logger });
+    } catch (e) {
+      if (e instanceof PaymentEnvironmentError) {
+        return res.status(e.status).json({ success: false, code: "payment_environment_error", error: e.publicMessage });
+      }
+      throw e;
+    }
     const orderId = req.body && req.body.razorpay_order_id;
     const db = admin.firestore();
     if (typeof orderId === "string" && /^order_[A-Za-z0-9]{6,40}$/.test(orderId)) {
@@ -356,30 +458,35 @@ async function verifyLegacyServicePayment(req, res, razorpay) {
         paid: p.amount, paymentType: "full", paymentStatus: "paid",
         extra: { paymentId, orderId, balanceDue: 0, currency: "INR" },
       });
-      tx.set(db.collection("bookings").doc(orderId), booking);
-      tx.delete(pendingRef);
-
-      // PackZen 3.0: Enqueue booking.confirmed, payment.received & home_service.requested atomically
+      // PackZen 3.0: Enqueue booking.confirmed, payment.received & home_service.requested BEFORE writes
       try {
+        const outbox = require("./automation-outbox");
         const producers = require("./automation-producers");
         const nowMs = Date.now();
-        await producers.emitBookingConfirmedTx(tx, db, orderId, booking, { paymentId, orderId, amount: p.amount }, nowMs);
-        await producers.emitPaymentReceivedTx(tx, db, paymentId, {
-          orderId,
-          bookingRef: booking.bookingRef || orderId,
-          amount: p.amount,
-          method: "razorpay_catalog",
-          division: "home_services"
-        }, nowMs);
-        await producers.emitHomeServiceRequestedTx(tx, db, orderId, {
-          service: "home_services",
-          serviceLabel: "Appliance Service Paid",
-          name: booking.customerName,
-          phone: booking.phone,
-          area: booking.serviceAddress,
-          date: booking.date
-        }, nowMs);
+        await outbox.enqueueOutboxBatchTx(tx, db, [
+          producers.buildBookingConfirmedEvent(orderId, booking, { paymentId, orderId, amount: p.amount }, nowMs, { source: "catalog-booking.verifyLegacyServicePayment" }),
+          producers.buildPaymentReceivedEvent(paymentId, {
+            orderId,
+            bookingRef: booking.bookingRef || orderId,
+            customerName: booking.customerName,
+            customerEmail: booking.email || "",
+            amount: p.amount,
+            method: "razorpay_catalog",
+            division: "home_services"
+          }, nowMs),
+          producers.buildHomeServiceRequestedEvent(orderId, {
+            service: "home_services",
+            serviceLabel: "Appliance Service Paid",
+            name: booking.customerName,
+            phone: booking.phone,
+            area: booking.pickup,
+            date: booking.date
+          }, nowMs, { source: "catalog-booking.verifyLegacyServicePayment" })
+        ]);
       } catch (err) {}
+
+      tx.set(db.collection("bookings").doc(orderId), booking);
+      tx.delete(pendingRef);
       return { booking };
     });
     if (outcome.forbidden) return res.status(403).json({ success: false, error: "This payment belongs to another account." });

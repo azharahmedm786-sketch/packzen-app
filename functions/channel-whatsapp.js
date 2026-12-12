@@ -561,7 +561,21 @@ async function processWebhookBody(body, deps = {}) {
 
         if (db && typeof db.collection === "function") {
           try {
-            await db.collection("whatsapp_status_logs").doc(callbackKey).set(record);
+            const logRef = db.collection("whatsapp_status_logs").doc(callbackKey);
+            if (typeof db.runTransaction === "function") {
+              const firstWrite = await db.runTransaction(async (tx) => {
+                const snap = await tx.get(logRef);
+                if (snap.exists) return false;
+                tx.set(logRef, record);
+                return true;
+              });
+              if (!firstWrite) {
+                results.duplicatesSkipped++;
+                continue;
+              }
+            } else {
+              await logRef.set(record);
+            }
           } catch (e) {
             // Non-blocking write
           }
@@ -571,11 +585,20 @@ async function processWebhookBody(body, deps = {}) {
         results.details.push(record);
       }
 
-      // 2. Process Inbound Messages (e.g. Opt-Out STOP / UNSUBSCRIBE)
+      // 2. Process Inbound Messages (Opt-Out STOP / Opt-In START + Idempotent Enquiry Handling)
       const messages = value.messages || [];
       for (const msg of messages) {
+        const msgId = msg.id || `${msg.from || "unknown"}_${msg.timestamp || Date.now()}`;
+        const msgKey = `in_${msgId}`;
+        if (processedLog.has(msgKey)) {
+          results.duplicatesSkipped++;
+          continue;
+        }
+        processedLog.add(msgKey);
+
         const from = msg.from;
-        const textBody = msg.text && msg.text.body ? msg.text.body.trim().toUpperCase() : "";
+        const rawBody = msg.text && msg.text.body ? msg.text.body.trim() : "";
+        const textBody = rawBody.toUpperCase();
 
         if (textBody === "STOP" || textBody === "UNSUBSCRIBE" || textBody === "OPT OUT") {
           results.optOuts++;
@@ -590,6 +613,22 @@ async function processWebhookBody(body, deps = {}) {
               await db.collection("whatsapp_opt_outs").doc(from).set(optOutRecord);
             } catch (e) {}
           }
+        } else if (textBody === "START" || textBody === "OPT IN" || textBody === "SUBSCRIBE") {
+          if (db && typeof db.collection === "function") {
+            try {
+              await db.collection("whatsapp_opt_outs").doc(from).set({
+                phone: from,
+                optOut: false,
+                resubscribedAt: Date.now(),
+                source: "whatsapp_inbound_start"
+              });
+            } catch (e) {}
+          }
+        } else if (rawBody && typeof deps.onInboundText === "function") {
+          try {
+            const replyInfo = await deps.onInboundText({ from, text: rawBody, messageId: msgId });
+            if (replyInfo) results.details.push({ inboundMessageId: msgId, from, reply: replyInfo });
+          } catch (_) {}
         }
         results.processedMessages++;
       }

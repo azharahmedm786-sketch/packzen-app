@@ -22,6 +22,63 @@ const MOVE_PRICES = {
 
 const inr = (n) => "₹" + Number(n).toLocaleString("en-IN");
 
+function resolveLivePricing(ctx) {
+  const p = ctx && ctx.pricing;
+  const cat = Array.isArray(ctx && ctx.catalog) ? ctx.catalog : [];
+  const helperRate = (p && p.labour && Number.isFinite(Number(p.labour.pricePerHelper))) ? Number(p.labour.pricePerHelper) : 400;
+  const vStart = (vid, fb) => {
+    const v = p && p.vehicles && p.vehicles[vid];
+    return v ? Math.round(Number(v.baseFare || 0) + (Number(v.helpersIncluded || 0) * helperRate)) : fb;
+  };
+  const rkFrom = vStart("tata_ace", MOVE_PRICES["1rk"].from);
+  const bhk1From = vStart("truck_14ft", MOVE_PRICES["1bhk"].from);
+  const bhk2From = vStart("truck_17ft", MOVE_PRICES["2bhk"].from);
+  const bhk3From = vStart("truck_22ft", MOVE_PRICES["3bhk"].from);
+  const scale = (from, baseFrom, baseTo) => (baseTo ? Math.round(baseTo + (from - baseFrom)) : null);
+  const moves = {
+    "1rk":   { label: "1 RK",  from: rkFrom,   to: scale(rkFrom, 2150, 3900),   vehicle: "Tata Ace" },
+    "1bhk":  { label: "1 BHK", from: bhk1From, to: scale(bhk1From, 4200, 6500), vehicle: "14 ft truck" },
+    "2bhk":  { label: "2 BHK", from: bhk2From, to: scale(bhk2From, 6500, 9500), vehicle: "17 ft truck" },
+    "3bhk":  { label: "3 BHK", from: bhk3From, to: scale(bhk3From, 9100, 13000), vehicle: "22 ft truck" },
+    "4bhk":  { label: "4 BHK", from: Math.max(11000, bhk3From + 1900), to: null, vehicle: "22 ft truck" },
+    "villa": { label: "Villa", from: Math.max(14000, bhk3From + 4900), to: null, vehicle: "22 ft truck" },
+  };
+  const catFind = (re, fb) => {
+    const hit = cat.find((c) => c && c.name && re.test(c.name) && Number(c.basePrice) > 0);
+    return hit ? Math.round(Number(hit.basePrice)) : fb;
+  };
+  const d = (p && p.digital) || {};
+  const pp = (p && p.packingPackages) || {};
+  const cb = (p && p.cartonBox) || {};
+  return {
+    moves,
+    miniMovePrice: Number(p && p.offers && p.offers.miniMove && p.offers.miniMove.price) || 1499,
+    weekdayPct: Number(p && p.offers && p.offers.weekdaySaver && p.offers.weekdaySaver.percent) || 3,
+    referralAmount: Number(p && p.discounts && p.discounts.referralAmount) || 200,
+    packing: {
+      upTo5Single: Number(pp.upTo5Single && pp.upTo5Single.price) || 1200,
+      upTo5Multi: Number(pp.upTo5Multi && pp.upTo5Multi.price) || 1800,
+      upTo10Single: Number(pp.upTo10Single && pp.upTo10Single.price) || 2400,
+      upTo10Multi: Number(pp.upTo10Multi && pp.upTo10Multi.price) || 3600,
+      cartonBox: Number(cb.pricePerBox) || 60,
+      cartonDimensions: cb.dimensions || "1.5 × 2 ft",
+    },
+    digital: {
+      starter: Number(d.starter) || 7999,
+      business: Number(d.business) || 14999,
+      ecommerce: Number(d.ecommerce) || 29999,
+      carePlanMonthly: Number(d.carePlanMonthly) || 999,
+    },
+    appliances: {
+      wmRepair: catFind(/washing\s*machine.*repair/i, 290),
+      wmInstall: catFind(/washing\s*machine.*install(?!.*un)/i, 520),
+      wmUninstall: catFind(/washing\s*machine.*uninstall/i, 350),
+      fridgeRepair: catFind(/(?:fridge|refrigerator).*repair/i, 290),
+      fridgeGas: catFind(/(?:fridge|refrigerator).*gas/i, 2300),
+    }
+  };
+}
+
 /**
  * Entries: id, phrases (strong, multi-word), words (single tokens), answer, actions.
  * Matching is done by assistant.js; answers are plain text (rendered as text, never HTML).
@@ -37,7 +94,7 @@ const ENTRIES = [
     actions: [{ type: "link", label: "See all services", href: "/services.html" }] },
 
   { id: "price_general", phrases: ["how much", "price list", "rate card", "starting price", "minimum charge", "kitna", "estimate", "charges for"], words: ["price", "prices", "pricing", "cost", "costs", "charges", "rate", "rates", "quote", "fare", "expensive", "cheap", "budget"],
-    answer: () => "Local moves in Bangalore start from " + inr(2150) + " (short Tata Ace move). Typical ranges:\n• 1 BHK " + inr(4200) + "–" + inr(6500) + "\n• 2 BHK " + inr(6500) + "–" + inr(9500) + "\n• 3 BHK " + inr(9100) + "–" + inr(13000) + "\nThe exact price depends on distance, floors and lift, packing, helpers and items. Tell me your house size, or get an exact quote in under a minute on the booking form — the price is calculated by our system, so what you see is what you pay.",
+    answer: (ctx) => { const lp = resolveLivePricing(ctx); return "Local moves in Bangalore start from " + inr(lp.moves["1rk"].from) + " (short Tata Ace move). Typical ranges:\n• 1 BHK " + inr(lp.moves["1bhk"].from) + "–" + inr(lp.moves["1bhk"].to) + "\n• 2 BHK " + inr(lp.moves["2bhk"].from) + "–" + inr(lp.moves["2bhk"].to) + "\n• 3 BHK " + inr(lp.moves["3bhk"].from) + "–" + inr(lp.moves["3bhk"].to) + "\nThe exact price depends on distance, floors and lift, packing, helpers and items. Tell me your house size, or get an exact quote in under a minute on the booking form — the price is calculated by our system, so what you see is what you pay."; },
     actions: [{ type: "book", label: "Get exact quote" }] },
 
   { id: "price_factors", phrases: ["why is the price", "why price", "price change", "price changed", "price increase", "hidden charges", "extra charges", "floor charges"], words: ["hidden", "extra", "factors", "lift", "floors", "helpers"],
@@ -51,7 +108,7 @@ const ENTRIES = [
     answer: () => "We recommend booking at least 1–3 days in advance to secure your preferred date. For a same-day or next-day move, call " + CONTACT.phone + " and we'll check availability — I can't confirm a slot myself." },
 
   { id: "offers", phrases: ["any offer", "any discount", "coupon code", "promo code", "first move", "mini move", "weekday saver", "cheaper option", "lowest price", "best price", "too expensive", "reduce price", "small move"], words: ["offer", "offers", "discount", "coupon", "cheaper", "expensive", "costly", "deal"],
-    answer: () => "Current PackZen offers (one discount per booking — you automatically get the bigger one):\n• Mini move ₹1,499 — up to 5 items, within 10 km, no packing (Tata Ace + driver + helper). Applied automatically.\n• Weekday saver 3% off — move Tuesday to Thursday between the 5th and 25th. Applied automatically.\n• ₹200 off your first move — code FIRSTMOVE on bookings above ₹4,000.\nThe booking form shows your final price before you pay." },
+    answer: (ctx) => { const lp = resolveLivePricing(ctx); return `Current PackZen offers (one discount per booking — you automatically get the bigger one):\n• Mini move ${inr(lp.miniMovePrice)} — up to 5 items, within 10 km, no packing (Tata Ace + driver + helper). Applied automatically.\n• Weekday saver ${lp.weekdayPct}% off — move Tuesday to Thursday between the 5th and 25th. Applied automatically.\n• ${inr(lp.referralAmount)} off your first move — code FIRSTMOVE on bookings above ₹4,000.\nThe booking form shows your final price before you pay.`; } },
 
   { id: "payment", phrases: ["payment options", "how to pay", "pay online", "pay later", "cash on", "upi"], words: ["payment", "pay", "razorpay", "upi", "card", "gpay", "phonepe", "netbanking"],
     answer: () => "Payments are taken securely through Razorpay — UPI, cards and net banking. Depending on the booking you can pay an advance or the full amount online; any balance is collected at the end of the job (online or recorded by the crew). Parcel deliveries are prepaid online only." },
@@ -68,11 +125,15 @@ const ENTRIES = [
     answer: () => "You can reschedule for free up to 12 hours before your slot, subject to availability — use Reschedule in My Bookings or call " + CONTACT.phone + ". Rescheduling isn't a cancellation, so no fees apply." },
 
   { id: "damage", phrases: ["something broke", "item broken", "damaged item", "damage claim", "is my move covered", "insurance"], words: ["damage", "damaged", "broken", "broke", "insurance", "insured", "claim", "scratch", "missing"],
-    answer: () => "Damage caused during a PackZen move is covered as set out in our policies — up to ₹10,000 per booking unless you buy additional insurance. Please report it within 24 hours of delivery from My Bookings (Report damage), with photos. I can also raise a support request now so the team reviews it.",
+    answer: () => "Damage caused during a PackZen move is covered as set out in our Refund & Damage Policy — up to ₹10,000 per booking (items packed by PackZen). Please report it within 24 hours of delivery from My Bookings (Report damage), with photos. I can also raise a support request now so the team reviews it.",
     actions: [{ type: "escalate", label: "Report a problem" }] },
 
-  { id: "packing", phrases: ["packing material", "do you pack", "packing service", "boxes", "bubble wrap"], words: ["packing", "pack", "boxes", "cartons", "unpacking", "wrap"],
-    answer: () => "Yes. Our team brings quality packing materials — bubble wrap, cartons and protective sheets — and can pack and unpack for you. Add “Packing service” on the booking form to include it in your quote." },
+  { id: "packing", phrases: ["packing material", "do you pack", "packing service", "packing price", "packing rate", "boxes", "bubble wrap", "stretch film", "multi layer", "single layer", "carton box", "30 kg", "weight limit"], words: ["packing", "pack", "boxes", "carton", "cartons", "unpacking", "wrap"],
+    answer: (ctx) => {
+      const pk = resolveLivePricing(ctx).packing;
+      return `PackZen Packing Packages (standalone or with a move — NO 30 kg weight limit):\n• 1–5 items: ${inr(pk.upTo5Single)} Single-Layer (stretch film) · ${inr(pk.upTo5Multi)} Multi-Layer (foam or bubble wrap + stretch film)\n• 6–10 items: ${inr(pk.upTo10Single)} Single-Layer (stretch film) · ${inr(pk.upTo10Multi)} Multi-Layer (foam or bubble wrap + stretch film)\n• Regular cartons (${pk.cartonDimensions}): ${inr(pk.cartonBox)}/box additional\n• Over 10 items or unusually heavy/fragile items: manual assessment & custom quote.`;
+    },
+    actions: [{ type: "link", label: "Packing calculator", href: "/packing-unpacking-services-bangalore.html#packingCalculator" }] },
 
   { id: "fragile", phrases: ["fragile items", "glass items", "tv safely"], words: ["fragile", "glass", "glassware", "mirror", "tv", "television", "fridge", "refrigerator", "washing"],
     answer: () => "Yes — fragile items like TVs, mirrors and glassware are packed with special protective materials, and appliances like fridges and washing machines are moved upright with care. Mention special items on the booking form so the crew is prepared." },
@@ -81,14 +142,15 @@ const ENTRIES = [
     answer: () => "We serve Bangalore: all 560xxx pincodes plus Hoskote, Anekal, Devanahalli, Sarjapur and Attibele.\n• Moves must start in Bangalore but can go anywhere in India.\n• Home services need a Bangalore address.\n• Parcels need pickup and drop both in Bangalore." },
 
   { id: "parcel", phrases: ["send a parcel", "parcel delivery", "courier"], words: ["parcel", "courier", "package", "documents", "deliver"],
-    answer: () => "PackZen no longer offers two-wheeler parcel delivery. For a single item or a few boxes — a sofa, fridge, bike or cartons — book a mini move (₹1,499 for up to 5 items within 10 km) or a single-item move, and you'll see the exact price before paying.",
+    answer: (ctx) => { const lp = resolveLivePricing(ctx); return `PackZen no longer offers two-wheeler parcel delivery. For a single item or a few boxes — a sofa, fridge, bike or cartons — book a mini move (${inr(lp.miniMovePrice)} for up to 5 items within 10 km) or a single-item move, and you'll see the exact price before paying.`; },
     actions: [{ type: "link", label: "Book a single-item move", href: "/index.html?book=move" }] },
 
   { id: "website", phrases: ["website design", "make a website", "build a website", "website for my", "web design", "online store", "ecommerce website", "website cost", "website price", "landing page"], words: ["website", "websites", "webpage", "webdesign", "ecommerce"],
-    answer: () => "PackZen Digital (our website division) builds websites for Bangalore businesses:\n• Starter ₹7,999 — up to 5 pages, mobile-friendly, WhatsApp & call buttons, Google Maps, contact form, basic SEO\n• Business ₹14,999 — up to 10 pages, enquiry/booking form, Google Business Profile setup, SEO for 5 pages\n• Booking / Online store — from ₹29,999 with Razorpay payments and an admin panel\n• Care plan ₹999/month (optional)\nDomain & hosting at actual cost, delivery in 7–21 days. Free consultation: packzenblr.in/digital/" },
+    answer: (ctx) => { const d = resolveLivePricing(ctx).digital; return `PackZen Digital (our website division) builds websites for Bangalore businesses:\n• Starter ${inr(d.starter)} — up to 5 pages, mobile-friendly, WhatsApp & call buttons, Google Maps, contact form, basic SEO\n• Business ${inr(d.business)} — up to 10 pages, enquiry/booking form, Google Business Profile setup, SEO for 5 pages\n• Booking / Online store — from ${inr(d.ecommerce)} with Razorpay payments and an admin panel\n• Care plan ${inr(d.carePlanMonthly)}/month (optional)\nDomain & hosting at actual cost, delivery in 7–21 days. Free consultation: packzenblr.in/digital/`; },
+    actions: [{ type: "link", label: "PackZen Digital", href: "/digital/" }] },
 
   { id: "appliance_repair", phrases: ["washing machine", "fridge repair", "refrigerator repair", "fridge service", "repair fridge", "repair my fridge", "fridge repair needed", "fridge not cooling", "fridge is not cooling", "refrigerator not cooling", "fridge not working", "fridge gas", "refrigerator gas", "washer not", "not spinning", "not draining"], words: ["washer", "fridge", "refrigerator"],
-    answer: () => "Washing machine & refrigerator services in Bangalore:\n• Washing machine repair — ₹290 visit + diagnosis; the repair is quoted on site before any work\n• Washing machine installation ₹520 · uninstallation ₹350 (per machine — handy before a move)\n• Refrigerator repair — ₹290 visit + diagnosis, repair quoted on site\n• Refrigerator gas refill ₹2,300 with leak check\nBook online: packzenblr.in/services.html?category=appliance-repair" },
+    answer: (ctx) => { const a = resolveLivePricing(ctx).appliances; return `Washing machine & refrigerator services in Bangalore:\n• Washing machine repair — ${inr(a.wmRepair)} visit + diagnosis; the repair is quoted on site before any work\n• Washing machine installation ${inr(a.wmInstall)} · uninstallation ${inr(a.wmUninstall)} (per machine — handy before a move)\n• Refrigerator repair — ${inr(a.fridgeRepair)} visit + diagnosis, repair quoted on site\n• Refrigerator gas refill ${inr(a.fridgeGas)} with leak check\nBook online: packzenblr.in/services.html?category=appliance-repair`; } },
 
   { id: "painting", phrases: ["painting", "paint my", "wall paint", "house painting", "room painting", "painter", "tv mounting", "tv wall mount", "mount my tv", "mount tv"], words: ["painting", "painter", "paint", "repaint", "mounting"],
     answer: () => "PackZen no longer offers painting or TV wall mounting. We can help with house and office shifting, single-item moves, AC service and washing machine & fridge repair in Bangalore." },
@@ -132,8 +194,8 @@ const ENTRIES = [
     answer: () => "I'll get a person from our team to help. Leave your name and number and what it's about, and we'll call you back during working hours (" + CONTACT.hours + "). For something urgent today, call " + CONTACT.phone + ".",
     actions: [{ type: "escalate", label: "Request a callback" }] },
   { id: "gallery_photos", phrases: ["work gallery", "see photos", "view photos", "truck photos", "real photos", "fleet photos", "completed work", "past moves", "previous moves", "proof of work", "show me photos", "look at photos"], words: ["gallery", "portfolio", "photos"],
-    answer: () => "You can view genuine photos of our closed container fleet, residential packing in HSR Layout, and office moves in Whitefield in our Work Gallery:\nhttps://packzenblr.in/gallery/\nEvery move is carried out by trained, polite crews with live tracking and damage protection up to ₹10,000.",
-    actions: [{ type: "link", label: "View Work Gallery", href: "/gallery/" }] },
+    answer: () => "You can explore live examples of PackZen's platform, relocation workflows, and digital builds here:\nhttps://packzenblr.in/digital/#work\nEvery move is carried out by trained crews with live tracking and transparent fixed quotes.",
+    actions: [{ type: "link", label: "View Showcase", href: "/digital/#work" }] },
 
   { id: "multi_service", phrases: ["house shifting and ac", "shifting and ac", "shift and ac", "moving and ac", "both move and ac", "shift with ac", "combined service", "bundle service", "appliance with move", "shift and install ac", "can you shift and install ac"], words: ["bundle", "bundled", "together", "combined"],
     answer: () => "Yes! You can combine moving with home services:\n• In the moving booking form, simply check add-ons for AC uninstallation / installation or appliance disconnects.\n• You can also book standalone AC servicing, washing machine repair, or fridge repair on our Services page.\nAll prices are calculated on our servers with no hidden costs.",
@@ -141,4 +203,4 @@ const ENTRIES = [
 
 ];
 
-module.exports = { ENTRIES, MOVE_PRICES, CONTACT, inr };
+module.exports = { ENTRIES, MOVE_PRICES, CONTACT, inr, resolveLivePricing };

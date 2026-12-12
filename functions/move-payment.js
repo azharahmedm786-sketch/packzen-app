@@ -124,17 +124,20 @@ function sanitizeDetails(raw) {
  * payNow is what this Razorpay order charges. Minimum-charge floors are
  * unchanged from the previous computePayAmount().
  */
-function computeAmounts(quote, paymentType) {
+function computeAmounts(quote, paymentType, bounds) {
   const opts = quote && quote.valid && quote.paymentOptions;
   if (!opts) throw new PaymentError(400, "invalid_quote", MSG.quote, "quote invalid or missing paymentOptions");
+  const minFull = (bounds && Number.isFinite(Number(bounds.minFull))) ? Number(bounds.minFull) : 500;
+  const minAdv = (bounds && Number.isFinite(Number(bounds.minAdvance))) ? Number(bounds.minAdvance) : 199;
+  const maxOnline = (bounds && Number.isFinite(Number(bounds.maxOnlineAmount))) ? Number(bounds.maxOnlineAmount) : MAX_ONLINE_AMOUNT;
   const grandTotal = Math.round(Number(opts.grandTotal != null ? opts.grandTotal : quote.finalTotal));
   let payNow;
-  if (paymentType === "full") payNow = Math.max(Number(opts.fullOnlineAmount), 500);
-  else if (paymentType === "advance") payNow = Math.max(Number(opts.advanceAmount), 199);
+  if (paymentType === "full") payNow = Math.max(Number(opts.fullOnlineAmount), minFull);
+  else if (paymentType === "advance") payNow = Math.max(Number(opts.advanceAmount), minAdv);
   else throw new PaymentError(400, "invalid_payment_type", MSG.input, "bad paymentType");
   payNow = Math.round(payNow);
   if (!Number.isFinite(grandTotal) || grandTotal <= 0) throw new PaymentError(400, "invalid_quote", MSG.quote, "non-positive grandTotal");
-  if (!Number.isFinite(payNow) || payNow <= 0 || payNow > MAX_ONLINE_AMOUNT) throw new PaymentError(400, "invalid_amount", MSG.quote, "payNow out of range");
+  if (!Number.isFinite(payNow) || payNow <= 0 || payNow > maxOnline) throw new PaymentError(400, "invalid_amount", MSG.quote, "payNow out of range");
   return { grandTotal, payNow };
 }
 
@@ -190,6 +193,27 @@ async function handleCreateOrder(req, deps) {
     const requestId = typeof body.requestId === "string" && RE.requestId.test(body.requestId) ? body.requestId : null;
     if (!requestId) throw new PaymentError(400, "invalid_input", MSG.input, "requestId");
 
+    // Atomic/idempotent requestId lock: prevent double-click races from creating two Razorpay orders.
+    const lockRef = deps.db.collection("paymentOrderLocks").doc(`${user.uid}_${requestId}`);
+    const existingLock = await lockRef.get();
+    if (existingLock.exists && (existingLock.data() || {}).orderId) {
+      const ld = existingLock.data();
+      return {
+        status: 200,
+        body: {
+          success: true,
+          duplicate: true,
+          orderId: ld.orderId,
+          amount: ld.amountPaise,
+          currency: ld.currency || CURRENCY,
+          paymentType: ld.paymentType || paymentType,
+          payNow: ld.payNow,
+          grandTotal: ld.grandTotal,
+          serverCalculatedTotal: ld.payNow,
+        },
+      };
+    }
+
     const details = {
       customerName: cleanString(body.customerName, 80),
       phone: cleanString(body.phone, 10),
@@ -214,8 +238,9 @@ async function handleCreateOrder(req, deps) {
       const userMsg = /service area|pincode/i.test(em) ? em : MSG.quote;
       throw new PaymentError(400, "invalid_quote", userMsg, "quote failed: " + em.slice(0, 120));
     }
-    const { grandTotal, payNow } = computeAmounts(quote, paymentType);
-    const normalizedInput = deps.normalize ? deps.normalize(quoteInput) : quoteInput;
+    const bounds = quote && quote.paymentBounds ? quote.paymentBounds : (deps.paymentBounds || null);
+    const { grandTotal, payNow } = computeAmounts(quote, paymentType, bounds);
+    const normalizedInput = deps.normalize ? await Promise.resolve(deps.normalize(quoteInput)) : quoteInput;
 
     const nowMs = deps.now();
     const order = await deps.createOrder({
@@ -252,6 +277,17 @@ async function handleCreateOrder(req, deps) {
       status: "created",
       createdAt: deps.serverTimestamp(),
       expiresAt: new Date(nowMs + ORDER_TTL_MS),
+    });
+    await lockRef.set({
+      uid: user.uid,
+      requestId,
+      orderId: order.id,
+      amountPaise: order.amount,
+      currency: order.currency,
+      paymentType,
+      payNow,
+      grandTotal,
+      createdAt: deps.serverTimestamp(),
     });
 
     logger.info("move_order_created", { uid: user.uid, orderId: order.id, paymentType, payNow, grandTotal });
@@ -354,6 +390,9 @@ function buildServiceBooking(p, { orderId, paymentId, amountPaise, via, serverTi
     moveType: "service",
     remarks: d.notes || "",
     items: Array.isArray(p.lines) ? p.lines : [],
+    originalTotal: Number(p.originalTotal || p.grandTotal) || 0,
+    promoCode: p.promoCode || null,
+    promoDiscount: Number(p.promoDiscount) || 0,
     totalIsEstimate: false,
     needsQuote: false,
     paymentType: "full",
@@ -389,75 +428,128 @@ async function finalizeCapture(deps, { orderId, paymentId, amountPaise, expected
       if (!p.uid) return { legacy: true };
       if (expectedUid && p.uid !== expectedUid) return { forbidden: true };
 
-      // Catalog (service) payments share this exact transition: same idempotency,
-      // same booking id = order id, same pending → consumed state machine.
+      // Read promo doc (if any) BEFORE any writes (Firestore read-before-write rule)
+      const promoCode = (p.promoCode || (p.quoteInput && p.quoteInput.promoCode))
+        ? String(p.promoCode || (p.quoteInput && p.quoteInput.promoCode)).trim().toUpperCase()
+        : "";
+      const promoRef = promoCode ? db.collection("promos").doc(promoCode) : null;
+      const promoSnap = promoRef ? await tx.get(promoRef) : null;
+
+      // Catalog / Parcel / Move booking creation
+      let booking;
+      const nowMs = Date.now();
+      const eventsToEnqueue = [];
       if (p.flow === "parcel") {
-        const pcl = buildParcelBooking(p, { orderId, paymentId, amountPaise, via, serverTimestamp: deps.serverTimestamp });
-        if (typeof tx.create === "function") tx.create(bookingRef, pcl); else tx.set(bookingRef, pcl);
-        tx.update(pendingRef, { status: "consumed", bookingId: orderId, paymentId, consumedAt: deps.serverTimestamp() });
-        return { created: pcl };
-      }
-      if (p.flow === "service") {
-        const svc = buildServiceBooking(p, { orderId, paymentId, amountPaise, via, serverTimestamp: deps.serverTimestamp });
-        if (typeof tx.create === "function") tx.create(bookingRef, svc); else tx.set(bookingRef, svc);
-        tx.update(pendingRef, { status: "consumed", bookingId: orderId, paymentId, consumedAt: deps.serverTimestamp() });
-        return { created: svc };
+        booking = buildParcelBooking(p, { orderId, paymentId, amountPaise, via, serverTimestamp: deps.serverTimestamp });
+        try {
+          const producers = require("./automation-producers");
+          eventsToEnqueue.push(
+            producers.buildBookingConfirmedEvent(orderId, booking, { paymentId, orderId, amount: amountPaise / 100 }, nowMs),
+            producers.buildPaymentReceivedEvent(paymentId, {
+              orderId,
+              bookingRef: booking.bookingRef || orderId,
+              customerName: booking.customerName,
+              customerEmail: booking.email || "",
+              amount: amountPaise / 100,
+              method: "razorpay_parcel",
+              division: "parcel"
+            }, nowMs)
+          );
+        } catch (err) {}
+      } else if (p.flow === "service") {
+        booking = buildServiceBooking(p, { orderId, paymentId, amountPaise, via, serverTimestamp: deps.serverTimestamp });
+        try {
+          const producers = require("./automation-producers");
+          eventsToEnqueue.push(
+            producers.buildBookingConfirmedEvent(orderId, booking, { paymentId, orderId, amount: amountPaise / 100 }, nowMs, { source: "move-payment.finalizeCapture" }),
+            producers.buildPaymentReceivedEvent(paymentId, {
+              orderId,
+              bookingRef: booking.bookingRef || orderId,
+              customerName: booking.customerName,
+              customerEmail: booking.email || "",
+              amount: amountPaise / 100,
+              method: "razorpay_catalog",
+              division: "home_services"
+            }, nowMs),
+            producers.buildHomeServiceRequestedEvent(orderId, {
+              service: "home_services",
+              serviceLabel: "Appliance Service Paid",
+              name: booking.customerName,
+              phone: booking.phone,
+              area: booking.pickup,
+              date: booking.date
+            }, nowMs, { source: "move-payment.finalizeCapture" })
+          );
+        } catch (err) {}
+      } else {
+        const money = bookingMoney({ grandTotal: p.grandTotal, paid: amountPaise / 100, paymentType: p.paymentType });
+        const qi = p.quoteInput || {};
+        const qb = p.quoteBreakdown || {};
+        // Descriptive details first, so every authoritative field below wins.
+        booking = Object.assign({}, sanitizeDetails(p.details), {
+          bookingRef: bookingRefFromOrder(orderId),
+          customerUid: p.uid,
+          email: p.email || null,
+          customerName: p.customerName || "",
+          phone: p.phone || "",
+          pickup: p.pickup || "",
+          drop: p.drop || "",
+          date: p.date || "",
+          moveType: p.moveType || "",
+          paymentType: p.paymentType,
+          currency: p.currency || CURRENCY,
+          paymentId,
+          orderId,
+          requestId: p.requestId || null,
+          source: "payment",
+          confirmedVia: via || "verify",
+          status: "confirmed",
+          vehicleId: qi.vehicleId || "",
+          vehicleUsed: qb.vehicleUsed || "",
+          furniture: qi.furniture || {},
+          cartonQty: qi.cartonQty || 0,
+          pickupFloor: qi.pickupFloor || 0,
+          dropFloor: qi.dropFloor || 0,
+          liftAvailable: !!qi.liftAvailable,
+          packingService: !!qi.packingService,
+          distance: qi.km || 0,
+          promoCode: qi.promoCode || null,          // server-validated code (promo or referral)
+          promoDiscount: Number(qi.promoDiscount) || 0,
+          quoteBreakdown: p.quoteBreakdown || null,
+          createdAt: deps.serverTimestamp(),
+          paidAt: deps.serverTimestamp(),
+        }, money);
+        try {
+          const producers = require("./automation-producers");
+          eventsToEnqueue.push(
+            producers.buildBookingConfirmedEvent(orderId, booking, { paymentId, orderId, amount: amountPaise / 100 }, nowMs),
+            producers.buildPaymentReceivedEvent(paymentId, {
+              orderId,
+              bookingRef: booking.bookingRef || orderId,
+              customerName: booking.customerName,
+              customerEmail: booking.email || "",
+              amount: amountPaise / 100,
+              method: "razorpay",
+              division: "logistics"
+            }, nowMs)
+          );
+        } catch (err) {}
       }
 
-      const money = bookingMoney({ grandTotal: p.grandTotal, paid: amountPaise / 100, paymentType: p.paymentType });
-      const qi = p.quoteInput || {};
-      const qb = p.quoteBreakdown || {};
-      // Descriptive details first, so every authoritative field below wins.
-      const booking = Object.assign({}, sanitizeDetails(p.details), {
-        bookingRef: bookingRefFromOrder(orderId),
-        customerUid: p.uid,
-        email: p.email || null,
-        customerName: p.customerName || "",
-        phone: p.phone || "",
-        pickup: p.pickup || "",
-        drop: p.drop || "",
-        date: p.date || "",
-        moveType: p.moveType || "",
-        paymentType: p.paymentType,
-        currency: p.currency || CURRENCY,
-        paymentId,
-        orderId,
-        requestId: p.requestId || null,
-        source: "payment",
-        confirmedVia: via || "verify",
-        status: "confirmed",
-        vehicleId: qi.vehicleId || "",
-        vehicleUsed: qb.vehicleUsed || "",
-        furniture: qi.furniture || {},
-        cartonQty: qi.cartonQty || 0,
-        pickupFloor: qi.pickupFloor || 0,
-        dropFloor: qi.dropFloor || 0,
-        liftAvailable: !!qi.liftAvailable,
-        packingService: !!qi.packingService,
-        distance: qi.km || 0,
-        promoCode: qi.promoCode || null,          // server-validated code (promo or referral)
-        promoDiscount: Number(qi.promoDiscount) || 0,
-        quoteBreakdown: p.quoteBreakdown || null,
-        createdAt: deps.serverTimestamp(),
-        paidAt: deps.serverTimestamp(),
-      }, money);
+      // Enqueue ALL outbox events BEFORE any tx.create / tx.set / tx.update (Firestore rule)
+      if (eventsToEnqueue.length) {
+        try {
+          const outbox = require("./automation-outbox");
+          await outbox.enqueueOutboxBatchTx(tx, db, eventsToEnqueue);
+        } catch (err) {}
+      }
 
       if (typeof tx.create === "function") tx.create(bookingRef, booking); else tx.set(bookingRef, booking);
       tx.update(pendingRef, { status: "consumed", bookingId: orderId, paymentId, consumedAt: deps.serverTimestamp() });
-
-      // PackZen 3.0: Enqueue booking.confirmed & payment.received events atomically
-      try {
-        const producers = require("./automation-producers");
-        const nowMs = Date.now();
-        await producers.emitBookingConfirmedTx(tx, db, orderId, booking, { paymentId, orderId, amount: amountPaise / 100 }, nowMs);
-        await producers.emitPaymentReceivedTx(tx, db, paymentId, {
-          orderId,
-          bookingRef: booking.bookingRef || orderId,
-          amount: amountPaise / 100,
-          method: "razorpay",
-          division: "logistics"
-        }, nowMs);
-      } catch (err) {}
+      if (promoSnap && promoSnap.exists && typeof tx.update === "function") {
+        const pd = promoSnap.data() || {};
+        tx.update(promoRef, { used: (Number(pd.used) || 0) + 1 });
+      }
 
       return { created: booking };
       });

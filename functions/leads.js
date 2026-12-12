@@ -125,20 +125,18 @@ async function upsertLead(deps, value, meta) {
     slaAlerted: false, history: [{ at: nowMs, status: "new", by: "system" }],
   });
 
-  // PackZen 3.0: Enqueue transactional outbox event atomically with the lead creation
+  // PackZen 3.0: Enqueue transactional outbox event(s) atomically with the lead creation.
+  // Execute ALL Firestore transaction reads (via enqueueOutboxBatchTx) BEFORE any writes.
+  const outbox = require("./automation-outbox");
   const producers = require("./automation-producers");
   if (typeof deps.db.runTransaction === "function") {
+    const events = [producers.buildLeadCreatedEvent(ref.id, leadDocData, nowMs)];
+    if (leadDocData.division === "home_services") {
+      events.push(producers.buildHomeServiceRequestedEvent(ref.id, leadDocData, nowMs, { source: "leads.upsertLead" }));
+    }
     await deps.db.runTransaction(async (tx) => {
+      await outbox.enqueueOutboxBatchTx(tx, deps.db, events);
       tx.set(ref, leadDocData);
-      try {
-        await producers.emitLeadCreatedTx(tx, deps.db, ref.id, leadDocData, nowMs);
-        if (leadDocData.division === "home_services") {
-          await producers.emitHomeServiceRequestedTx(tx, deps.db, ref.id, leadDocData, nowMs);
-        }
-      } catch (err) {
-        // Non-blocking for outbox formatting, but commits atomically with lead in transaction
-        console.warn("Outbox enqueue notice (lead.created):", err.message);
-      }
     });
   } else {
     await ref.set(leadDocData);

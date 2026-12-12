@@ -55,12 +55,9 @@ exports.sendBookingReminders = functions
   .onRun(async (context) => {
     const db = admin.firestore();
 
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const y = tomorrow.getFullYear();
-    const m = String(tomorrow.getMonth() + 1).padStart(2, "0");
-    const d = String(tomorrow.getDate()).padStart(2, "0");
-    const tomorrowStr = `${y}-${m}-${d}`;
+    // Compute tomorrow's date in IST (Asia/Kolkata, UTC+5:30)
+    const istTomorrow = new Date(Date.now() + 5.5 * 3600 * 1000 + 24 * 3600 * 1000);
+    const tomorrowStr = istTomorrow.toISOString().slice(0, 10);
 
     try {
       const snap = await db.collection("bookings")

@@ -1,12 +1,8 @@
 /* ============================================================
-   NOTIFICATION SERVICE — PackZen
-   Shared logic for sending emails via Brevo and logging every
-   attempt to the `notificationLogs` collection.
-
-   This module does NOT touch your existing smsQueue/sendSMS
-   pipeline in index.js — it is purely additive and only handles
-   the new email channel. Admin email notifications also flow
-   through here so everything is logged consistently.
+   @deprecated Legacy Local Notification Service Wrapper
+   Retained non-destructively for backward compatibility; has zero active
+   callers. All active email traffic uses functions/notification-service.js
+   and functions/automation-dispatcher.js (sharing functions/email-templates.js).
    ============================================================ */
 const admin = require("firebase-admin"); 
 const { sendBrevoEmail } = require("./brevo-client");

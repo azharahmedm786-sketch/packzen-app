@@ -12,6 +12,7 @@
  */
 "use strict";
 const driverProfile = require("./driver-profile");
+const partnerMgmt = require("./partner-management");
 
 class ReviewError extends Error { constructor(code, msg) { super(msg); this.code = code; this.publicMessage = msg; } }
 
@@ -51,6 +52,9 @@ async function handleReview(data, context, deps) {
     const u = await tx.get(uRef);
     const ud = u.exists ? (u.data() || {}) : {};
     const existing = await tx.get(dRef);   // Firestore: every read must happen before the first write
+    const counterState = (decision === "approve" && deps.assignPartnerId && !pd.partnerId)
+      ? await partnerMgmt.readPartnerCounterTx(tx, db, deps.now ? deps.now() : Date.now())
+      : null;
     if (ud.role && !["partner", "driver", "customer"].includes(ud.role)) return { error: ["failed-precondition", "This account has a staff role and can't be a partner."] };
     if (decision === "reject") {
       tx.update(pRef, { verificationStatus: "rejected", rejectionReason: reason, reviewedBy: caller, reviewedAt: deps.serverTimestamp() });
@@ -60,13 +64,28 @@ async function handleReview(data, context, deps) {
     let clean;
     try { clean = driverProfile.validatePatch(profile); }
     catch (e) { return { error: ["failed-precondition", "This application has invalid details (" + String(e && e.message || "profile").slice(0, 80) + "). Edit the partner's details and approve again."] }; }
-    tx.update(pRef, { verificationStatus: "approved", rejectionReason: null, reviewedBy: caller, reviewedAt: deps.serverTimestamp() });
+    const assignedId = pd.partnerId || (counterState ? counterState.partnerId : null);
+    const assignedRef = pd.referralCode || assignedId || null;
+    const pUpdate = { verificationStatus: "approved", partnerStatus: "active", rejectionReason: null, reviewedBy: caller, reviewedAt: deps.serverTimestamp() };
+    if (assignedId) {
+      pUpdate.partnerId = assignedId;
+      pUpdate.referralCode = assignedRef;
+      pUpdate.referralLink = `https://packzenblr.in/?partnerRef=${encodeURIComponent(assignedRef)}`;
+      pUpdate.commissionConfig = pd.commissionConfig || partnerMgmt.sanitizeCommissionConfig({ type: "percentage", percentage: 5 });
+    }
+    if (counterState) {
+      partnerMgmt.writePartnerCounterTx(tx, counterState, uid, deps.serverTimestamp());
+      tx.set(db.collection("referralCodeIndex").doc(assignedRef), {
+        referralCode: assignedRef, partnerId: assignedId, partnerDocId: uid, createdAt: deps.serverTimestamp()
+      });
+    }
+    tx.update(pRef, pUpdate);
     tx.set(uRef, Object.assign({ role: "driver", name: pd.ownerName || pd.businessName || "", email: pd.email || ud.email || null,
-      phone: String(pd.ownerPhone || "").replace(/^\+?91/, ""), partnerUid: uid, updatedAt: deps.serverTimestamp() },
+      phone: String(pd.ownerPhone || "").replace(/^\+?91/, ""), partnerUid: uid, partnerId: assignedId || null, updatedAt: deps.serverTimestamp() },
       u.exists ? {} : { createdAt: deps.serverTimestamp() }), { merge: true });
     if (existing.exists) tx.update(dRef, Object.assign({}, clean, { updatedAt: deps.serverTimestamp() }));
     else tx.set(dRef, driverProfile.newProfile(clean, deps.serverTimestamp()));
-    return { pd, approved: true, profile };
+    return { pd, approved: true, profile, partnerId: assignedId };
   });
   if (out.error) throw new ReviewError(out.error[0], out.error[1]);
   try {
@@ -74,7 +93,7 @@ async function handleReview(data, context, deps) {
       name: out.pd.ownerFirstName || out.pd.ownerName || "Partner", approved: out.approved, reason });
   } catch (e) { (deps.logger || console).warn("partner_notify_failed", { uid }); }
   (deps.logger || console).info("partner_reviewed", { uid, by: caller, decision });
-  return { ok: true, approved: out.approved, profile: out.profile || null };
+  return { ok: true, approved: out.approved, profile: out.profile || null, partnerId: out.partnerId || null };
 }
 
 module.exports = { handleReview, profileFromApplication, ReviewError, VEHICLE_MAP };

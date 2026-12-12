@@ -140,6 +140,7 @@ async function runOutboxWorkerBatch(db, options = {}) {
           error: res && res.error ? res.error : null,
           isPendingAdapter: res && res.isPendingAdapter === true,
           deliveryUnknown: res && res.deliveryUnknown === true,
+          retryable: res && res.retryable === false ? false : true,
           skipped: res && res.skipped === true,
           channelDeliveries: res && res.channelDeliveries ? res.channelDeliveries : null
         };

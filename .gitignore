@@ -27,3 +27,7 @@ twa/key.properties
 venv/
 
 functions/.env.*
+
+# Local agent tooling
+.agents/
+skills-lock.json

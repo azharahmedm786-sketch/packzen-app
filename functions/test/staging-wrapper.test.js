@@ -262,4 +262,39 @@ describe("PACKZEN 3.0 — PHASE 1.1 RESTRICTED STAGING WRAPPER SUITE", () => {
     const projectIdx = capturedArgs.indexOf("--project");
     assert.strictEqual(capturedArgs[projectIdx + 1], "packzen-staging-3");
   });
+
+  // 19. Cross-platform Windows runner resolution keeps shell: false and avoids ENOENT/EINVAL
+  it("19. Resolves Node JS CLI runner or cmd.exe wrapper safely on Windows with shell: false", () => {
+    const winNpxCli = path.join("C:", "Program Files", "nodejs", "node_modules", "npm", "bin", "npx-cli.js");
+    const runnerViaNpxCli = wrapper.resolveFirebaseRunner(["deploy", "--project", "packzen-staging-3"], {
+      platform: "win32",
+      execPath: path.join("C:", "Program Files", "nodejs", "node.exe"),
+      existsSync: (p) => path.normalize(p) === path.normalize(winNpxCli)
+    });
+    assert.strictEqual(runnerViaNpxCli.shell, false);
+    assert.strictEqual(runnerViaNpxCli.command, path.join("C:", "Program Files", "nodejs", "node.exe"));
+    assert.strictEqual(path.normalize(runnerViaNpxCli.args[0]), path.normalize(winNpxCli));
+    assert.strictEqual(runnerViaNpxCli.args[1], "firebase");
+
+    const runnerFallback = wrapper.resolveFirebaseRunner(["deploy", "--project", "packzen-staging-3"], {
+      platform: "win32",
+      env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+      existsSync: () => false
+    });
+    assert.strictEqual(runnerFallback.shell, false);
+    assert.strictEqual(runnerFallback.command, "C:\\Windows\\System32\\cmd.exe");
+    assert.deepStrictEqual(runnerFallback.args.slice(0, 5), ["/d", "/s", "/c", "npx.cmd", "firebase"]);
+  });
+
+  // 20. Child spawn failure (status: null / ENOENT) returns exit status 1 instead of silent 0
+  it("20. Reports non-zero status when child spawnSync fails with error/null status", () => {
+    const res = wrapper.executeWrapper(["deploy", "--only", "hosting"], {
+      env: {},
+      repoRoot,
+      spawnSync: () => ({ status: null, error: new Error("spawn EINVAL") })
+    });
+    assert.strictEqual(res.status, 1);
+    assert.strictEqual(res.executed, false);
+    assert.ok(res.error.includes("EINVAL"));
+  });
 });

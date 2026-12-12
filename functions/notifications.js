@@ -167,8 +167,11 @@ exports.onBookingCreatedNotify = functions
       const email = await getCustomerEmail(b);
       const data = bookingToTemplateData(b);
 
+      const alreadyConfirmedByPayment = !!b.confirmedVia;
       if (email) {
-        await sendCustomerEmail("booking_confirmed", email, data);
+        if (!alreadyConfirmedByPayment) {
+          await sendCustomerEmail("booking_confirmed", email, data);
+        }
         // If payment was already made online at creation time, also
         // send the payment-successful email (Razorpay flow writes
         // paymentStatus: "paid" directly on create).
