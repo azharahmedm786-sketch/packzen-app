@@ -130,7 +130,7 @@
   <script src="https://cdn.jsdelivr.net/npm/lucide@1.52.0/dist/umd/lucide.js" integrity="sha384-T6tTFChJBlmkxgMux1AgYV/mFGa/YZBBqpGIIaIfLMX2qvKRZVRZN148LkpWUjFN" crossorigin="anonymous"></script>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=Geist:wght@400..700&display=swap">
-  <link rel="stylesheet" href="pz-premium.css?v=17">
+  <link rel="stylesheet" href="pz-premium.css?v=18">
 </head>
 
 <body class="app-body">
@@ -161,6 +161,7 @@
     <div class="app-bar-center">
       <div class="desktop-nav-links">
         <a href="#marketplace">Services</a>
+        <a href="#our-work">Our Work</a>
         <a href="#pricing">Pricing</a>
         <a href="#reviews">Reviews</a>
         <a href="#why">Why PackZen?</a>
@@ -321,11 +322,15 @@
       </div>
     </div>
 
-    <!-- Services Scroll -->
- <div class="home-section">
+    <!-- Our Services (Logistics & Home Services) -->
+ <section class="home-section" id="our-services" aria-labelledby="pzServicesHeading">
   <div class="section-label-row">
-    <div class="section-label">Our Services</div>
-    <a href="#services" class="see-all-link">See all</a>
+    <div>
+      <div class="section-label">Our Services</div>
+      <h2 class="pz-h2" id="pzServicesHeading" style="margin:2px 0 4px;">PackZen Logistics &amp; Home Services</h2>
+      <p class="pz-sub-copy">House &amp; office shifting, single-item transport, plus AC, refrigerator &amp; washing machine care across Bangalore.</p>
+    </div>
+    <a href="services.html" class="see-all-link">See all</a>
   </div>
 
   <div class="services-scroll" id="services">
@@ -357,7 +362,7 @@
 
 
   </div>
-</div>
+</section>
     <!-- Service catalog categories (loaded from Firestore; hidden until data arrives) -->
     <div class="home-section" id="catalogHome" style="display:none">
       <div class="section-label-row">
@@ -445,11 +450,146 @@
   <div style="font-size:12px; color:#666;">Give this to the driver only after delivery.</div>
 
 </div>
+    <!-- Our Work Gallery -->
+    <section class="home-section pz-work-section" id="our-work" aria-labelledby="pzOurWorkHeading">
+      <div class="pz-work-head">
+        <span class="pz-work-eyebrow">Our Work</span>
+        <h2 class="pz-h2 pz-work-heading" id="pzOurWorkHeading">Our Work</h2>
+        <p class="pz-work-subtitle">Real Packing. Real Jobs. Real Protection.</p>
+        <p class="pz-work-desc">See how PackZen protects your valuable belongings with professional packing, careful handling and quality materials.</p>
+      </div>
+
+      <div class="pz-work-grid" id="pzOurWorkGrid">
+        <article class="pz-work-card">
+          <button type="button" class="pz-work-trigger" data-work-index="0" aria-label="View Refrigerator Packing photo in full view">
+            <figure class="pz-work-thumb">
+              <img src="images/gallery/packzen-refrigerator-packing.png" width="1199" height="1312" alt="PackZen crew multi-layer bubble wrap and stretch film wrapping around a refrigerator for damage-free relocation" loading="lazy" decoding="async">
+            </figure>
+          </button>
+          <div class="pz-work-body">
+            <div class="pz-work-meta">
+              <span class="pz-work-chip">Appliance Protection</span>
+              <button type="button" class="pz-work-zoom-link" data-work-index="0">Enlarge →</button>
+            </div>
+            <h3 class="pz-work-title">Refrigerator Packing</h3>
+            <p class="pz-work-card-desc">Multi-layer bubble wrap and tight stretch-film sealing to shield cooling finishes, panels and edges from transit shock and moisture.</p>
+          </div>
+        </article>
+
+        <article class="pz-work-card">
+          <button type="button" class="pz-work-trigger" data-work-index="1" aria-label="View Wheelchair Packing photo in full view">
+            <figure class="pz-work-thumb">
+              <img src="images/gallery/packzen-wheelchair-packing.png" width="1199" height="1312" alt="PackZen multi-layer protective stretch wrapping around a folded wheelchair for safe relocation" loading="lazy" decoding="async">
+            </figure>
+          </button>
+          <div class="pz-work-body">
+            <div class="pz-work-meta">
+              <span class="pz-work-chip">Specialised Care</span>
+              <button type="button" class="pz-work-zoom-link" data-work-index="1">Enlarge →</button>
+            </div>
+            <h3 class="pz-work-title">Wheelchair Packing</h3>
+            <p class="pz-work-card-desc">Contour cushioning and full stretch-film protection so wheelchairs and mobility equipment arrive clean, aligned and scratch-free.</p>
+          </div>
+        </article>
+
+        <article class="pz-work-card">
+          <button type="button" class="pz-work-trigger" data-work-index="2" aria-label="View Carton Box Packing photo in full view">
+            <figure class="pz-work-thumb">
+              <img src="images/gallery/packzen-carton-box-packing.png" width="1199" height="1312" alt="PackZen cross-taped carton boxes and stretch-wrapped household parcels prepared for moving" loading="lazy" decoding="async">
+            </figure>
+          </button>
+          <div class="pz-work-body">
+            <div class="pz-work-meta">
+              <span class="pz-work-chip">Structured Sorting</span>
+              <button type="button" class="pz-work-zoom-link" data-work-index="2">Enlarge →</button>
+            </div>
+            <h3 class="pz-work-title">Carton Box Packing</h3>
+            <p class="pz-work-card-desc">Strong corrugated cartons sealed with reinforced taping and stretch film for neat, crush-resistant household sorting.</p>
+          </div>
+        </article>
+
+        <article class="pz-work-card">
+          <button type="button" class="pz-work-trigger" data-work-index="3" aria-label="View Door Packing photo in full view">
+            <figure class="pz-work-thumb">
+              <img src="images/gallery/packzen-door-packing.png" width="1199" height="1312" alt="PackZen cushioned pad, corner protection and full stretch wrap on a wooden and glass panel door" loading="lazy" decoding="async">
+            </figure>
+          </button>
+          <div class="pz-work-body">
+            <div class="pz-work-meta">
+              <span class="pz-work-chip">Edge &amp; Surface Shield</span>
+              <button type="button" class="pz-work-zoom-link" data-work-index="3">Enlarge →</button>
+            </div>
+            <h3 class="pz-work-title">Door Packing</h3>
+            <p class="pz-work-card-desc">Padded cushioning, corner safety and full outer wrapping to keep tall doors and glass panels free from chips and dents.</p>
+          </div>
+        </article>
+
+        <article class="pz-work-card">
+          <button type="button" class="pz-work-trigger" data-work-index="4" aria-label="View Glass Items Packing photo in full view">
+            <figure class="pz-work-thumb">
+              <img src="images/gallery/packzen-glass-items-packing.png" width="1199" height="1312" alt="PackZen packer individually bubble-wrapping bowls and delicate glassware inside a cushioned moving box" loading="lazy" decoding="async">
+            </figure>
+          </button>
+          <div class="pz-work-body">
+            <div class="pz-work-meta">
+              <span class="pz-work-chip">Fragile Layering</span>
+              <button type="button" class="pz-work-zoom-link" data-work-index="4">Enlarge →</button>
+            </div>
+            <h3 class="pz-work-title">Glass Items Packing</h3>
+            <p class="pz-work-card-desc">Individual bubble-wrap buffering inside divided cartons so crockery, mirrors and fragile glassware survive transit safely.</p>
+          </div>
+        </article>
+
+        <article class="pz-work-card">
+          <button type="button" class="pz-work-trigger" data-work-index="5" aria-label="View Projector Packing photo in full view">
+            <figure class="pz-work-thumb">
+              <img src="images/gallery/packzen-projector-packing.png" width="1254" height="1254" alt="PackZen technician wrapping an Epson projector in bubble wrap and placing it into a foam-lined box" loading="lazy" decoding="async">
+            </figure>
+          </button>
+          <div class="pz-work-body">
+            <div class="pz-work-meta">
+              <span class="pz-work-chip">Sensitive Electronics</span>
+              <button type="button" class="pz-work-zoom-link" data-work-index="5">Enlarge →</button>
+            </div>
+            <h3 class="pz-work-title">Projector Packing</h3>
+            <p class="pz-work-card-desc">Multi-layer bubble wrap paired with protective foam inserts inside rigid boxes to safeguard optics and sensitive electronics.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <dialog id="pzWorkLightbox" class="pz-lightbox" closedby="any" aria-labelledby="pzLightboxTitle">
+      <div class="pz-lb-frame">
+        <div class="pz-lb-head">
+          <div class="pz-lb-head-text">
+            <div class="pz-lb-counter" id="pzLbCounter">1 of 6</div>
+            <h2 class="pz-lb-title" id="pzLightboxTitle">Refrigerator Packing</h2>
+          </div>
+          <button type="button" class="pz-lb-close" id="pzLbClose" aria-label="Close gallery lightbox" autofocus>✕</button>
+        </div>
+        <div class="pz-lb-stage">
+          <button type="button" class="pz-lb-nav" id="pzLbPrev" aria-label="Previous packing photograph">←</button>
+          <div class="pz-lb-img-wrap">
+            <img id="pzLbImg" src="images/gallery/packzen-refrigerator-packing.png" width="1199" height="1312" alt="PackZen crew multi-layer bubble wrap and stretch film wrapping around a refrigerator for damage-free relocation">
+          </div>
+          <button type="button" class="pz-lb-nav" id="pzLbNext" aria-label="Next packing photograph">→</button>
+        </div>
+        <div class="pz-lb-foot">
+          <div class="pz-lb-foot-copy">
+            <span class="pz-lb-badge" id="pzLbBadge">Appliance Protection</span>
+            <p class="pz-lb-desc" id="pzLbDesc">Multi-layer bubble wrap and tight stretch-film sealing to shield cooling finishes, panels and edges from transit shock and moisture.</p>
+          </div>
+          <button type="button" class="pz-lb-quote-btn" id="pzLbQuoteBtn">Get Packing Quote →</button>
+        </div>
+      </div>
+    </dialog>
+
     <!-- Why Choose PackZen -->
     <div class="home-section">
       <div class="wcs-header">
         <div class="section-label">Why Choose PackZen</div>
         <h2 class="wcs-heading">Why Bangalore Families Choose <span class="wcs-accent">PackZen</span></h2>
+        <p class="pz-sub-copy" style="margin-inline:auto;">Expert handling, multi-layer packing materials, transparent all-inclusive pricing and reliable service across Bangalore.</p>
       </div>
       <div class="wcs-grid" id="why">
 
@@ -536,10 +676,10 @@
         <h2 class="pz-h2" id="pzHowTitle">Booked in minutes, done right</h2>
       </div>
       <ol class="pz-steps">
-        <li><h3>Choose a service</h3><p>Pick a move or a home service and tell us what you need.</p></li>
-        <li><h3>Get your price</h3><p>Prices are calculated on our servers — what you see at checkout is what you pay.</p></li>
-        <li><h3>Book &amp; pay securely</h3><p>Pay online with Razorpay or choose an eligible pay-later option.</p></li>
-        <li><h3>Track to completion</h3><p>See your booking status, assigned professional and invoice in My Bookings.</p></li>
+        <li><h3>1. Booking</h3><p>Pick your moving vehicle, packing tier or home service online in under a minute with transparent server-verified pricing.</p></li>
+        <li><h3>2. Confirmation</h3><p>Receive instant booking confirmation, schedule details and your assigned crew information right in My Bookings.</p></li>
+        <li><h3>3. Packing &amp; Execution</h3><p>Verified professionals arrive on time with quality bubble wrap, cartons and tools to handle packing or appliance care safely.</p></li>
+        <li><h3>4. Completion</h3><p>Track progress live, confirm final delivery cleanly with completion verification and download your official invoice.</p></li>
       </ol>
     </div>
   </section>
@@ -575,9 +715,10 @@
     </div>
   </section>
 
-  <div class="home-section" id="reviews">
-  <div class="section-label-row">
-    <div class="section-label">Google Reviews</div>
+  <section class="home-section" id="reviews" aria-labelledby="pzReviewsTitle">
+  <div class="pz-review-head">
+    <div class="section-label">Customer Reviews</div>
+    <h2 class="pz-h2" id="pzReviewsTitle">Customer Reviews</h2>
   </div>
 
   <!-- Google reviews: the third-party reviews widget was blocked by this page's
@@ -595,10 +736,13 @@
        <i data-lucide="star" aria-hidden="true"></i> Read &amp; leave Google reviews
     </a>
   </div>
-</div>
+</section>
 <!-- CHAT & FAQ -->
-    <div class="home-section" id="faq">
-      <div class="section-label">Help &amp; Support</div>
+    <section class="home-section" id="faq" aria-labelledby="pzFaqTitle">
+      <div class="pz-faq-head">
+        <div class="section-label">Help &amp; Support</div>
+        <h2 class="pz-h2" id="pzFaqTitle">Frequently Asked Questions</h2>
+      </div>
       <div class="faq-app-list faq-list">
         <div class="faq-item">
           <button class="faq-q" onclick="toggleFaq(this)">How early should I book?<span class="faq-arrow">▾</span></button>
@@ -621,7 +765,7 @@
           <div class="faq-a">Absolutely. Fragile items like TVs, mirrors, and glassware are packed using special protective materials.</div>
         </div>
       </div>
-    </div>
+    </section>
 
 
     <div class="chatbot-cta pz-assist">
@@ -631,8 +775,23 @@
           <div class="chatbot-cta-sub">Ask the PackZen assistant about prices, dates, packing or your booking. It answers instantly, day or night.</div>
         </div>
         <button class="offer-btn pz-assist-btn" onclick="openAIChatbot()"><i data-lucide="message-circle"></i> Chat with PackZen</button>
-      </div>
     </div>
+
+    <!-- Final Call to Action -->
+    <section class="home-section pz-final-cta" id="final-cta" aria-labelledby="pzFinalCtaTitle">
+      <div class="pz-final-cta-card">
+        <div class="pz-final-cta-copy">
+          <div class="pz-final-cta-eyebrow">Ready When You Are</div>
+          <h2 id="pzFinalCtaTitle">Book Trusted Packing, Moving &amp; Home Services in Bangalore</h2>
+          <p>Get an instant, transparent server-verified price in 60 seconds — with multi-layer packing materials and dedicated support.</p>
+        </div>
+        <div class="pz-final-cta-actions">
+          <button type="button" class="pz-final-btn-primary" onclick="openBookingSheet()">Get Moving Quote →</button>
+          <a href="services.html" class="pz-final-btn-secondary">Book Home Service</a>
+          <a href="tel:9945095453" class="pz-final-btn-secondary">Call +91 99450 95453</a>
+        </div>
+      </div>
+    </section>
 
     <!-- Areas Served -->
     <div class="home-section">
@@ -721,6 +880,7 @@
           <div class="app-footer-links">
             <a href="#hero">About</a>
             <a href="#services">Services</a>
+            <a href="#our-work">Our Work</a>
             <a href="#pricing">Pricing</a>
             <a href="#reviews">Reviews</a>
             <a href="#faq">FAQ</a>
@@ -1989,6 +2149,7 @@ window.addEventListener('load', loadGoogleMaps);
 </script>
 
   <script src="icon-init.js"></script>
+<script src="our-work-gallery.js?v=1" defer></script>
 <script src="/pz-pricing-sync.js?v=1" defer></script>
 <script src="/pz-stability.js?v=3" defer></script>
 <script src="pz-leads.js?v=13" defer></script>
