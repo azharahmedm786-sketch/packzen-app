@@ -923,7 +923,10 @@ margin: 0 auto 10px;
 }
 
 @media (min-width: 1024px) {
-.hero-premium-section { display: grid; grid-template-columns: 0.85fr 1.15fr; gap: 3rem; align-items: start; padding: 4rem 2rem; max-width: 1400px; margin: 0 auto; }
+.hero-premium-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2.5rem; align-items: center; padding: 3.25rem 2rem; max-width: 1120px; margin: 0 auto; }
+@supports selector(:has(*)) {
+  .hero-premium-section:has(.hero-premium-illustration, .hero-premium-aside) { grid-template-columns: 0.92fr 1.08fr; gap: 3rem; align-items: start; max-width: 1320px; }
+}
    .hero-premium-title { font-size: 4rem; margin-bottom: 1.5rem; }
   .hero-premium-desc { font-size: 1.1rem; font-weight: 500; }
   .hero-premium-actions { flex-direction: row; gap: 1.5rem; }

@@ -434,9 +434,11 @@
   <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-functions-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-storage-compat.js"></script>
 
 <!-- 2. Firebase config second -->
 <script src="firebase-config.js"></script>
+<script src="pz-storage.js?v=1"></script>
 <script src="payment-state.js"></script>
 
 <!-- 3. Google Maps - loaded dynamically using key from env-config.js -->
@@ -1105,11 +1107,13 @@ function drvSendMsg() {
 }
 
 /* DELIVERY PHOTOS */
+let _selectedDeliveryFiles = [];
 function previewDeliveryPhotos(input) {
   const thumbs = document.getElementById("deliveryThumbs");
   thumbs.innerHTML = "";
   selectedDeliveryPhotos = [];
-  Array.from(input.files).forEach(file => {
+  _selectedDeliveryFiles = Array.from(input.files || []).slice(0, 5);
+  _selectedDeliveryFiles.forEach(file => {
     const reader = new FileReader();
     reader.onload = e => {
       selectedDeliveryPhotos.push(e.target.result);
@@ -1121,16 +1125,33 @@ function previewDeliveryPhotos(input) {
   });
 }
 
-function saveDeliveryPhotos() {
-  if (!currentBookingId || !selectedDeliveryPhotos.length) { toast("⚠️ Take photos first"); return; }
-  window._firebase.db.collection("bookings").doc(currentBookingId).update({
-    deliveryPhotos: selectedDeliveryPhotos.slice(0, 5),
-    deliveryUploadedAt: firebase.firestore.FieldValue.serverTimestamp()
-  }).then(() => {
+async function saveDeliveryPhotos() {
+  if (!currentBookingId || (!_selectedDeliveryFiles.length && !selectedDeliveryPhotos.length)) { toast("⚠️ Take photos first"); return; }
+  try {
+    let savedRefs = selectedDeliveryPhotos.slice(0, 5);
+    if (_selectedDeliveryFiles.length && window.PackZenStorage && (window._firebase?.storage || (window.firebase && firebase.storage))) {
+      toast("⏳ Uploading delivery photos…");
+      const uploadedPaths = [];
+      for (let i = 0; i < _selectedDeliveryFiles.length; i++) {
+        const f = _selectedDeliveryFiles[i];
+        const ext = (f.name && f.name.split(".").pop() || "jpg").replace(/[^a-z0-9]/gi, "").slice(0, 6) || "jpg";
+        const path = "booking-docs/" + currentBookingId + "/pod_" + Date.now() + "_" + i + "." + ext;
+        await window.PackZenStorage.uploadPrivateFile(path, f);
+        uploadedPaths.push(path);
+      }
+      if (uploadedPaths.length) savedRefs = uploadedPaths;
+    }
+    await window._firebase.db.collection("bookings").doc(currentBookingId).update({
+      deliveryPhotos: savedRefs,
+      deliveryUploadedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
     toast("✅ Delivery photos saved!");
     document.getElementById("deliveryThumbs").innerHTML = "";
     selectedDeliveryPhotos = [];
-  }).catch(e => toast("❌ Upload failed: " + e.message));
+    _selectedDeliveryFiles = [];
+  } catch (e) {
+    toast("❌ Upload failed: " + e.message);
+  }
 }
 
 /* ============================================

@@ -104,6 +104,7 @@
   });
   $("q").addEventListener("input", render);
   $("divSel").addEventListener("change", render);
+  if ($("stageSel")) $("stageSel").addEventListener("change", render);
 
   var RANK = { hot: 0, warm: 1, unscored: 2, cold: 3, junk: 4 };
   function card(l) {
@@ -126,6 +127,15 @@
       if (tier === "open" && (!isOpen(l) || t === "junk")) return false;
       if (["hot", "warm", "cold", "junk"].indexOf(tier) >= 0 && t !== tier) return false;
       var dv = $("divSel").value; if (dv !== "all" && divisionOf(l) !== dv) return false;
+      var sv = $("stageSel") ? $("stageSel").value : "all";
+      if (sv !== "all") {
+        var lst = l.leadStatus || l.status || "new";
+        if (sv === "open") {
+          if (["booked", "converted", "lost", "closed", "rejected"].indexOf(lst) >= 0) return false;
+        } else if (lst !== sv) {
+          return false;
+        }
+      }
       if (q && ((l.name || "") + " " + (l.phone || "") + " " + (l.area || "") + " " + (l.business || "")).toLowerCase().indexOf(q) < 0) return false;
       return true;
     }).sort(function (a, b) { return (RANK[tierOf(a)] - RANK[tierOf(b)]) || ((b.score || 0) - (a.score || 0)) || ((b.createdAtMs || 0) - (a.createdAtMs || 0)); });
@@ -164,14 +174,52 @@
     if ((act === "call" || act === "wa") && (l.status || "new") === "new") update(l.id, { status: "contacted", firstContactAtMs: Date.now(), history: history("contacted") });
     if (act === "open") openSheet(l);
   });
+  var EXTENDED_STAGES = [
+    ["new", "New"],
+    ["incomplete", "Incomplete"],
+    ["unverified_attempt", "Unverified"],
+    ["contacted", "Contacted"],
+    ["follow_up", "Follow-up"],
+    ["quotation_sent", "Quoted"],
+    ["negotiation", "Negotiation"],
+    ["converted", "Converted"],
+    ["rejected", "Rejected"],
+    ["not_reachable", "Not reachable"],
+    ["closed", "Closed"]
+  ];
+  function callServerLeadUpdate(leadId, patch) {
+    if (window.firebase && firebase.functions) {
+      return firebase.app().functions("asia-south1").httpsCallable("adminUpdateLead")(
+        Object.assign({ leadId: leadId }, patch || {})
+      );
+    }
+    return Promise.reject(new Error("Functions unavailable"));
+  }
   function openSheet(l) {
     var t = tierOf(l);
+    var curSt = l.leadStatus || l.status || "new";
+    var verBadge = l.phoneVerified
+      ? '<span class="badge" style="background:#dcfce7;color:#15803d;">✓ OTP Verified</span>'
+      : '<span class="badge" style="background:#fef3c7;color:#92400e;">Unverified</span>';
+    var mktBadge = l.marketingConsent ? ' · <span style="color:#15803d;font-weight:600;">Opted in</span>' : "";
+    var reqTxt = "";
+    if (l.requirements && typeof l.requirements === "object") {
+      try {
+        reqTxt = Object.keys(l.requirements).filter(function (k) { return l.requirements[k]; })
+          .map(function (k) { return k + ": " + l.requirements[k]; }).join(" · ");
+      } catch (_) {}
+    }
     $("sheetCard").innerHTML = '<button class="x" aria-label="Close">×</button>' +
-      '<h2 id="sTitle">' + esc(l.name) + ' <span class="badge b-' + t + '">' + t.toUpperCase() + (l.score != null ? " · " + l.score : "") + '</span></h2>' +
-      '<p class="meta"><a href="tel:' + esc(l.phone) + '">' + esc(l.phone) + '</a> · ' + esc(l.serviceLabel || l.service || "") + (l.homeSize ? " · " + esc(l.homeSize.toUpperCase()) : "") + '<br>' + esc(l.area || "No area") + ' · ' + esc(WHEN[l.when] || l.date || "No date") + ' · source ' + esc(l.channel || l.source || "direct") + '</p>' +
+      '<h2 id="sTitle">' + esc(l.name) + ' <span class="badge b-' + t + '">' + t.toUpperCase() + (l.score != null ? " · " + l.score : "") + '</span> ' + verBadge + '</h2>' +
+      '<p class="meta"><a href="tel:' + esc(l.phone) + '">' + esc(l.phone) + '</a> · ' + esc(l.serviceLabel || l.service || "") + (l.homeSize ? " · " + esc(l.homeSize.toUpperCase()) : "") + '<br>' + esc(l.area || "No area") + ' · ' + esc(WHEN[l.when] || l.date || "No date") + ' · source ' + esc(l.channel || l.source || "direct") + mktBadge + (l.originalPageUrl ? ' · <small>' + esc(l.originalPageUrl) + '</small>' : '') + '</p>' +
+      (reqTxt ? '<p class="meta" style="background:#f8fafc;padding:8px 10px;border-radius:8px;"><strong>Requirements:</strong> ' + esc(reqTxt) + '</p>' : '') +
       (l.scoreReasons ? '<details><summary>Why this score</summary><ul>' + l.scoreReasons.map(function (r) { return "<li>" + esc(r) + "</li>"; }).join("") + "</ul></details>" : "") +
-      '<div class="status-row">' + ["contacted", "quoted", "booked", "lost"].map(function (s) { return '<button class="chip' + (l.status === s ? " on" : "") + '" data-st="' + s + '">' + s + "</button>"; }).join("") + "</div>" +
+      '<div class="status-row">' + EXTENDED_STAGES.map(function (pair) {
+        var isOn = curSt === pair[0] || (pair[0] === "quotation_sent" && curSt === "quoted") || (pair[0] === "converted" && curSt === "booked") || (pair[0] === "closed" && curSt === "lost");
+        return '<button class="chip' + (isOn ? " on" : "") + '" data-st="' + pair[0] + '">' + pair[1] + "</button>";
+      }).join("") + "</div>" +
       '<label>Follow-up on<input type="date" id="fuDate" value="' + (l.followUpAt ? new Date(l.followUpAt + 5.5 * 3600e3).toISOString().slice(0, 10) : "") + '"></label>' +
+      '<label>Advisor / Owner Email <small>(optional assign)</small><input id="advAssign" type="email" value="' + esc(l.assignedAdvisorEmail || "") + '" placeholder="advisor@packzenblr.in"></label>' +
       '<label>Add a note<textarea id="noteTxt" rows="2" placeholder="Spoke to customer, wants Sunday slot…"></textarea></label>' +
       '<div class="row" style="margin-bottom:10px"><button class="btn" id="sendQuoteBtn">💬 Send quote link</button><button class="btn ghost" id="scriptBtn">📋 Call script</button></div>' +
       (l.quoteToken ? '<p class="meta">Quote sent: ₹' + Number(l.quotedAmount || 0).toLocaleString("en-IN") + (l.quoteOpenedAtMs ? ' · <b style="color:#157A47">opened ' + ago(l.quoteOpenedAtMs) + ' ago — call now</b>' : " · not opened yet") + "</p>" : "") +
@@ -182,23 +230,38 @@
     card.querySelector(".x").onclick = closeSheet;
     card.querySelectorAll("[data-st]").forEach(function (b) {
       b.onclick = function () {
-        var s = b.getAttribute("data-st"), extra = { status: s, history: history(s) };
-        if (s === "lost") { var why = prompt("Why was it lost? (price, date, no answer, went elsewhere…)", ""); if (why === null) return; extra.lostReason = why.slice(0, 200); extra.lostAtMs = Date.now(); }
-        if (s === "quoted") { var amt = prompt("Quoted amount (₹)", ""); if (amt === null) return; extra.quotedAmount = Math.round(Number(amt)) || null; }
-        if (s === "booked") { var val = prompt("Booking value (₹)", String(l.quotedAmount || "")); if (val === null) return; extra.bookedValue = Math.round(Number(val)) || 0; extra.bookedAtMs = Date.now(); }
-        update(l.id, extra, "Saved: " + s).then(closeSheet);
+        var s = b.getAttribute("data-st"), extra = { status: s, leadStatus: s, history: history(s) };
+        if (s === "closed" || s === "rejected") { var why = prompt("Reason (" + s + ")?", ""); if (why === null) return; extra.lostReason = why.slice(0, 200); extra.lostAtMs = Date.now(); }
+        if (s === "quotation_sent") { var amt = prompt("Quoted amount (₹)", String(l.quotedAmount || "")); if (amt === null) return; extra.quotedAmount = Math.round(Number(amt)) || null; }
+        if (s === "converted") { var val = prompt("Booking value (₹)", String(l.quotedAmount || "")); if (val === null) return; extra.bookedValue = Math.round(Number(val)) || 0; extra.bookedAtMs = Date.now(); }
+        callServerLeadUpdate(l.id, extra).then(function () {
+          closeSheet();
+        }).catch(function () {
+          update(l.id, extra, "Saved: " + s).then(closeSheet);
+        });
       };
     });
     $("saveSheet").onclick = function () {
-      var patch = {}, d = $("fuDate").value, n = $("noteTxt").value.trim();
+      var patch = {}, d = $("fuDate").value, n = $("noteTxt").value.trim(), adv = ($("advAssign") && $("advAssign").value || "").trim();
       if (d) patch.followUpAt = Date.parse(d + "T10:00:00+05:30");
-      if (n) patch.notes = ((l.notes ? l.notes + "\n" : "") + "[" + new Date().toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + "] " + n).slice(-3000);
+      if (adv !== (l.assignedAdvisorEmail || "")) patch.assignedAdvisorEmail = adv;
+      if (n) patch.note = n;
       if (!Object.keys(patch).length) return closeSheet();
-      update(l.id, patch, "Saved").then(closeSheet);
+      callServerLeadUpdate(l.id, patch).then(function () {
+        closeSheet();
+      }).catch(function () {
+        if (n) patch.notes = ((l.notes ? l.notes + "\n" : "") + "[" + new Date().toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + "] " + n).slice(-3000);
+        delete patch.note;
+        update(l.id, patch, "Saved").then(closeSheet);
+      });
     };
     $("sendQuoteBtn").onclick = function () { if (window.pzOpenQuoteForm) window.pzOpenQuoteForm(l); };
     $("scriptBtn").onclick = function () { if (window.pzOpenScript) window.pzOpenScript(l); };
-    if ($("junkBtn")) $("junkBtn").onclick = function () { update(l.id, { status: "lost", lostReason: "junk", tierManual: "junk", history: history("lost") }, "Marked as junk").then(closeSheet); };
+    if ($("junkBtn")) $("junkBtn").onclick = function () {
+      callServerLeadUpdate(l.id, { status: "closed", leadStatus: "closed", tierManual: "junk", lostReason: "junk" })
+        .then(closeSheet)
+        .catch(function () { update(l.id, { status: "lost", lostReason: "junk", tierManual: "junk", history: history("lost") }, "Marked as junk").then(closeSheet); });
+    };
   }
   function closeSheet() { $("sheet").hidden = true; }
   $("sheet").addEventListener("click", function (e) { if (e.target === $("sheet")) closeSheet(); });

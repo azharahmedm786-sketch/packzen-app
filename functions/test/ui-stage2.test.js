@@ -82,7 +82,7 @@ test("booking sheet: inline step errors and progress semantics", () => {
 });
 test("dashboard tabs have tab semantics; script.js has no debug console.log", () => {
   const idx = read("index.html"); const s = read("script.js");
-  assert.ok(idx.includes('role="tablist"')); assert.strictEqual((idx.match(/role="tab" aria-selected/g) || []).length, 5);
+  assert.ok(idx.includes('role="tablist"')); assert.strictEqual((idx.match(/role="tab" aria-selected/g) || []).length, 6);
   // Payment code (startPayment) is deliberately left byte-identical to production,
   // including its one "UI only" amount log; every other debug log is removed.
   const a = s.indexOf("async function startPayment()");

@@ -1101,11 +1101,11 @@ async function submitRegistration() {
       const uploadDoc = async (fileKey, path) => {
         const file = uploadedFiles[fileKey];
         if (!file) return null;
-        const ref  = storage.ref('partner-docs/' + uid + '/' + path);
+        const storagePath = 'partner-docs/' + uid + '/' + path;
+        const ref  = storage.ref(storagePath);
         await ref.put(file);
-        const url  = await ref.getDownloadURL();
-        docMap[fileKey] = url;
-        return url;
+        docMap[fileKey] = storagePath;
+        return storagePath;
       };
 
       setStatus('Uploading Aadhaar…');

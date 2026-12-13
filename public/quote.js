@@ -71,7 +71,7 @@
               .then(function (v) {
                 if (window.pzTrack) window.pzTrack("purchase", { transaction_id: v.data.bookingRef || o.orderId, value: Q.advance, currency: "INR", items: [{ item_name: "Moving (quote link)", item_category: "move", price: Q.total }] });
                 box.innerHTML = '<h1 style="font-family:var(--nb-display)">Booked ✓</h1><p>' + (v.data.bookingRef ? "Booking <b>" + esc(v.data.bookingRef) + "</b> is confirmed." : "Payment received — your booking is being confirmed and will appear in My Bookings in a few minutes.") +
-                  ' You’ll get an SMS and email. Balance ' + inr(Q.total - Q.advance) + ' is payable on moving day.</p><a class="pc-btn" href="/index.html#dashboard">Go to My Bookings</a>';
+                  ' You’ll get an SMS and email. Balance ' + inr(Q.total - Q.advance) + ' is payable on moving day.</p><a class="pc-btn" href="/index.html#bookings">Go to My Bookings</a>';
               }).catch(function () { box.innerHTML = "<h1>Payment received</h1><p>Your booking is being confirmed and will appear in My Bookings shortly. Call 99450 95453 if it doesn’t within 15 minutes.</p>"; });
           },
           modal: { ondismiss: function () { b.disabled = false; b.innerHTML = "Book &amp; pay " + inr(Q.advance) + " advance"; } },

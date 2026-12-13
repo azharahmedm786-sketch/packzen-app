@@ -115,6 +115,10 @@ service cloud.firestore {
       return tokenNotSuspended() && userDocNotSuspended();
     }
 
+    function isActiveUser() {
+      return isAuth() && isNotSuspended();
+    }
+
     function isSuperAdminClaimOrEmail() {
       return request.auth.token.get('role', '') == 'super_admin'
         || (!('role' in request.auth.token)
@@ -195,11 +199,13 @@ service cloud.firestore {
     function isApprovedPartnerData(p) {
       return p.verificationStatus == 'approved'
         && p.get('partnerStatus', 'active') == 'active'
-        && p.get('active', true) != false;
+        && p.get('active', true) != false
+        && p.get('partnerAccessRevoked', false) != true;
     }
 
     function isApprovedPartner() {
       return isNotSuspended()
+        && request.auth.token.get('role', '') != 'driver'
         && exists(/databases/$(database)/documents/partners/$(request.auth.uid))
         && isApprovedPartnerData(get(/databases/$(database)/documents/partners/$(request.auth.uid)).data);
     }
@@ -464,6 +470,12 @@ service cloud.firestore {
       return onlyFields(['status', 'acknowledgedBy', 'acknowledgedAt', 'resolvedAt'])
         && data.status in ['open', 'acknowledged', 'resolved']
         && isValidOptionalString(data, 'acknowledgedBy', 0, 128);
+    }
+
+    function isValidLeadFinderSettings(data) {
+      return hasOnlyAllowedFields(['feeds', 'updatedAtMs'])
+        && (!('feeds' in data) || isValidList(data.feeds, 15))
+        && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 0));
     }
 
     // USERS
@@ -961,11 +973,12 @@ service cloud.firestore {
     }
 
     // LEADS — 🔒 Release 1: nothing in the app writes leads; closed to
-    // unauthenticated spam.
+    // unauthenticated spam. Active customers may read their own linked leads.
     match /leads/{leadId} {
       allow create: if false;
-      allow read, update: if isAdmin() || isAdvisor();   // owner + sales/ops staff (PackZen Leads app)
-      allow delete: if isAdmin();
+      allow read: if isAdmin() || isAdvisor() || (isActiveUser() && resource.data.uid == request.auth.uid);
+      allow update: if isAdmin() || isAdvisor();   // owner + sales/ops staff (PackZen Leads app)
+      allow delete: if false;
     }
 
     // Lead Finder (PackZen Leads app): public-post opportunities and business prospects.
@@ -1023,7 +1036,14 @@ service cloud.firestore {
         && request.resource.data.items is map && request.resource.data.items.size() <= 20;
     }
     match /settings/leadFinder {
-      allow read, write: if isAdmin();
+      allow read: if isAdmin() || isAdvisor();
+      allow create: if isAdmin()
+        || (isAdvisor() && isValidLeadFinderSettings(request.resource.data));
+      allow update: if isAdmin()
+        || (isAdvisor()
+            && onlyFields(['feeds', 'updatedAtMs'])
+            && isValidLeadFinderSettings(request.resource.data));
+      allow delete: if isAdmin();
     }
 
     // PackZen 3.0 Phase 1 — Inventory, System Config, System Errors, Admin Alerts

@@ -47,9 +47,15 @@ exports.syncOAuthUserProfile = functions
     if (existingDoc.exists) {
       const role = existingDoc.data().role || "customer";
       if (role !== "customer") return { role }; // never touch a driver/admin/advisor/partner doc further
+      const providers = Array.isArray(userRecord.providerData)
+        ? userRecord.providerData.map((p) => p && p.providerId).filter(Boolean)
+        : [signInProvider];
       await userRef.update({
         lastLoginAt: admin.firestore.FieldValue.serverTimestamp(),
-        loginMethod: providerName
+        loginMethod: providerName,
+        emailVerified: !!userRecord.emailVerified,
+        authProviders: providers,
+        accountStatus: "active"
       });
       return { role };
     }
@@ -80,16 +86,22 @@ exports.syncOAuthUserProfile = functions
 
     // Case 3 — brand new user, create a fresh customer profile.
     const refCode = uid.slice(0, 8).toUpperCase();
+    const providers = Array.isArray(userRecord.providerData)
+      ? userRecord.providerData.map((p) => p && p.providerId).filter(Boolean)
+      : [signInProvider];
     await userRef.set({
       name: userRecord.displayName || (email ? email.split("@")[0] : "PackZen User"),
       email: email || "",
       phone: userRecord.phoneNumber || "",
       role: "customer",
+      accountStatus: "active",
+      authProviders: providers,
       loginMethod: providerName,
-      phoneVerified: false,
+      phoneVerified: !!userRecord.phoneNumber,
       emailVerified: !!userRecord.emailVerified,
       prefEmail: true,
       prefSMS: true,
+      marketingConsent: false,
       referralCode: refCode,
       referralCount: 0,
       referralCredits: 0,

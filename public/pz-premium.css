@@ -1010,3 +1010,183 @@ dialog.pz-lightbox::backdrop {
 .pz-final-btn-secondary:hover {
   background: rgba(255, 255, 255, 0.20);
 }
+
+/* Subpage Hero Symmetry & Aside Card */
+.hero-premium-content {
+  min-inline-size: 0;
+}
+body:not(:has(.home-screen)) .hero-premium-title {
+  max-width: 18ch !important;
+}
+.hero-premium-aside {
+  min-inline-size: 0;
+}
+.hero-aside-card {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.10);
+  border-radius: 22px;
+  overflow: hidden;
+  box-shadow: 0 20px 50px -24px rgba(11, 45, 82, 0.22);
+}
+.hero-aside-media {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: #f1f5f9;
+}
+.hero-aside-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.hero-aside-body {
+  padding: 16px 18px 18px;
+}
+.hero-aside-tag {
+  display: inline-block;
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #15803d;
+  background: #dcfce7;
+  padding: 3px 10px;
+  border-radius: 999px;
+  margin-bottom: 8px;
+}
+.hero-aside-title {
+  margin: 0 0 8px;
+  font-family: var(--nb-display, 'Nunito', sans-serif);
+  font-size: 1.06rem;
+  font-weight: 800;
+  color: #0b2d52 !important;
+}
+.hero-aside-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  font-size: 0.88rem;
+  color: #334155;
+}
+.hero-aside-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hero-aside-list li::before {
+  content: "✓";
+  color: #16a34a;
+  font-weight: 800;
+}
+
+/* Quick Actions My Bookings tile (replaces track.png cleanly) */
+.qa-bookings-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 78px;
+  border-radius: 16px;
+  background: linear-gradient(145deg, #ecfdf5 0%, #f0f9ff 100%);
+  border: 1px solid rgba(22, 163, 74, 0.25);
+  color: #0b2d52;
+  padding: 10px 8px;
+}
+.qa-bookings-tile svg {
+  color: #15803d;
+}
+.qa-tile-label {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #0b2d52;
+  line-height: 1.15;
+}
+
+/* Active Booking Banner Compact Summary */
+#trackOrderBanner .tob-meta {
+  font-size: 0.84rem;
+  color: #334155;
+  margin-top: 2px;
+}
+#trackOrderBanner .tob-next {
+  font-size: 0.8rem;
+  color: #0f766e;
+  font-weight: 600;
+  margin-top: 2px;
+}
+#trackOrderBanner .tob-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#trackOrderBanner .tob-btn-bookings {
+  border: 0;
+  border-radius: 999px;
+  background: #0b2d52;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.8rem;
+  padding: 7px 12px;
+  cursor: pointer;
+}
+#trackOrderBanner .tob-btn-wa {
+  border: 1px solid rgba(22, 163, 74, 0.45);
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #15803d;
+  font-weight: 700;
+  font-size: 0.8rem;
+  padding: 6px 11px;
+  text-decoration: none;
+}
+
+/* Responsive Dashboard Tabs on 360px Mobile */
+.dash-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.dash-tabs::-webkit-scrollbar {
+  display: none;
+}
+.dash-tab {
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+/* Tablet header fit (prevents right-edge phone/login clipping around 768px) */
+@media (min-width: 768px) and (max-width: 1024px) {
+  .app-bar .app-bar-inner {
+    padding: 0 14px !important;
+    gap: 8px;
+  }
+  .app-bar .desktop-nav-links {
+    gap: 2px;
+  }
+  .app-bar .desktop-nav-links a {
+    padding: 6px 8px !important;
+    font-size: 0.84rem !important;
+  }
+  .app-bar .app-phone-btn {
+    display: none !important;
+  }
+  .app-bar .pz-header-book {
+    margin-right: 4px;
+    padding: 7px 12px;
+    font-size: 0.84rem;
+  }
+}
+
+/* Keep sticky Call/Book bar and floating callback button separated on mobile */
+@media (max-width: 768px) {
+  body:has(.svc-sticky-cta) .pz-cb-fab {
+    bottom: 84px;
+  }
+}

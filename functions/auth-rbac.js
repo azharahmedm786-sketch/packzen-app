@@ -155,7 +155,8 @@ async function resolveCallerIdentity(adminOrDb, context, opts = {}) {
 
   let partnerActive = false;
   let partnerDoc = null;
-  if (!suspended && (claimRole === "partner" || userData.role === "partner" || userData.role === "driver" || opts.checkPartner)) {
+  const driverClaimOnly = claimRole === "driver";
+  if (!suspended && !driverClaimOnly && (claimRole === "partner" || userData.role === "partner" || opts.checkPartner)) {
     const pRes = await readPartnerDoc(db, uid);
     if (pRes.exists && pRes.data) {
       partnerDoc = pRes.data;
@@ -163,7 +164,8 @@ async function resolveCallerIdentity(adminOrDb, context, opts = {}) {
       partnerActive =
         partnerDoc.verificationStatus === "approved" &&
         partnerDoc.active !== false &&
-        !["suspended", "inactive", "rejected"].includes(pStatus);
+        partnerDoc.partnerAccessRevoked !== true &&
+        !["suspended", "inactive", "rejected", "revoked"].includes(pStatus);
     }
   }
 
@@ -345,7 +347,7 @@ async function syncUserClaims(adminOrDeps, uid) {
     role = userData.role;
   } else if (userData.role === "driver") {
     role = "driver";
-  } else if (partnerRes.exists && partnerData.verificationStatus === "approved") {
+  } else if (partnerRes.exists && partnerData.verificationStatus === "approved" && partnerData.partnerAccessRevoked !== true && !["suspended", "inactive", "rejected", "revoked"].includes(String(partnerData.partnerStatus || "active").toLowerCase())) {
     role = "partner";
   } else if (userData.role === "staff_disabled") {
     role = userData.previousRole || "advisor";

@@ -47,6 +47,7 @@
           <button data-tier="open" class="on">Open</button><button data-tier="hot">🔥 Hot</button><button data-tier="warm">Warm</button><button data-tier="cold">Cold</button><button data-tier="junk">Junk</button><button data-tier="all">All</button>
         </div>
         <select id="divSel" aria-label="Division"><option value="all">All divisions</option><option value="logistics">PackZen Logistics (moving)</option><option value="home_services">PackZen Home Services</option><option value="digital">PackZen Digital</option></select>
+        <select id="stageSel" aria-label="Lead Stage"><option value="all">All stages</option><option value="open">Open pipeline</option><option value="new">New</option><option value="incomplete">Incomplete draft</option><option value="unverified_attempt">Unverified attempt</option><option value="contacted">Contacted</option><option value="follow_up">Follow-up</option><option value="quotation_sent">Quotation sent</option><option value="negotiation">Negotiation</option><option value="converted">Converted / Booked</option><option value="rejected">Rejected</option><option value="not_reachable">Not reachable</option><option value="closed">Closed / Lost</option></select>
         <input id="q" placeholder="Search name, phone, area, business">
       </div>
       <div id="list" class="list"></div>
@@ -84,6 +85,7 @@
   <div id="sheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sTitle"><div class="sheet-card" id="sheetCard"></div></div>
 
   <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-check-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-functions-compat.js"></script>

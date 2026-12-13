@@ -145,7 +145,7 @@
     var today = todayIST();
     var isApplianceOrder = Object.keys(cart).some(function (key) {
       var p = key.split("/");
-      var item = idx[p[0]] && idx[p[0]][p[1]];
+      var item = items[key];
       var catId = item && item.categoryId ? String(item.categoryId) : "";
       return /^(ac|appliance)/i.test(catId) || /^(ac-|fridge-|wm-)/.test(p[1] || "");
     });
@@ -353,8 +353,14 @@
   function post(path, token, body) {
     var base = FN_BASE || _resolveFnBase();
     if (!base) return Promise.reject(new Error("Service is unavailable in this environment."));
-    return fetch(base + path, {
-      method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify(body),
+    var headers = { "Content-Type": "application/json", Authorization: "Bearer " + token };
+    var getHdrs = (window.PackZenEnv && typeof window.PackZenEnv.attachAppCheckHeader === "function")
+      ? window.PackZenEnv.attachAppCheckHeader(headers)
+      : Promise.resolve(headers);
+    return getHdrs.then(function (finalHeaders) {
+      return fetch(base + path, {
+        method: "POST", headers: finalHeaders, body: JSON.stringify(body),
+      });
     }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { j._status = r.status; return j; }); });
   }
 
@@ -443,7 +449,29 @@
     });
     els.modal.addEventListener("click", function (e) { if (e.target === els.modal) closeCheckout(); });
     document.addEventListener("keydown", function (e) { if (e.key === "Escape" && els.modal.classList.contains("open")) closeCheckout(); });
-    document.addEventListener("submit", function (e) { if (e.target && e.target.id === "catForm") onSubmit(e); });
+    document.addEventListener("submit", function (e) {
+      if (!e.target || e.target.id !== "catForm") return;
+      if (window.PackZenCustomerAuth && typeof window.PackZenCustomerAuth.requireVerifiedCustomer === "function") {
+        e.preventDefault();
+        window.PackZenCustomerAuth.requireVerifiedCustomer({
+          title: "Verify mobile to confirm booking",
+          reason: "Quick one-time SMS OTP verification protects your booking and technician updates."
+        }).then(function (profile) {
+          if (!profile) return;
+          var pEl = $("cfPhone");
+          if (pEl && profile.phone10) pEl.value = profile.phone10;
+          var nEl = $("cfName");
+          if (nEl && !nEl.value.trim() && profile.name) nEl.value = profile.name;
+          var eEl = $("cfEmail");
+          if (eEl && !eEl.value.trim() && profile.email) eEl.value = profile.email;
+          onSubmit({ preventDefault: function () {}, target: e.target });
+        }).catch(function (err) {
+          showError((err && err.message) || "Please sign in and verify your mobile number.");
+        });
+        return;
+      }
+      onSubmit(e);
+    });
     document.addEventListener("change", function (e) { if (e.target && e.target.name === "catPayMode") updateSubmitLabel(); });
     firebase.auth().onAuthStateChanged(function () { if (els.modal.classList.contains("open") && $("catAuth")) renderAuth(); });
   }

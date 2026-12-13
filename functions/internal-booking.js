@@ -129,15 +129,18 @@ function sanitizeAttachments(rawList) {
   return rawList.slice(0, 30).map((att) => {
     if (!att || typeof att !== "object") return null;
     const url = s(att.url, 500);
+    const storagePath = s(att.storagePath, 400);
     const name = s(att.name || att.title || "Document", 140);
-    if (!url && !name) return null;
-    return {
+    if (!url && !storagePath && !name) return null;
+    const clean = {
       id: s(att.id, 64) || ("att_" + Math.random().toString(36).slice(2, 9)),
       name,
       url,
       mimeType: s(att.mimeType, 80),
       addedAtMs: num(att.addedAtMs, Date.now())
     };
+    if (storagePath) clean.storagePath = storagePath;
+    return clean;
   }).filter(Boolean);
 }
 

@@ -100,9 +100,7 @@ async function sendCustomerEmail(templateKey, toEmail, data) {
  * rather than the customer-facing branded ones.
  */
 async function sendAdminEmail(subjectPrefix, bodyLines, bookingRef) {
-  const functions = require("firebase-functions");
-  const cfg = functions.config().admin || {};
-  const adminEmails = (cfg.notifyemails || "moveeasyblr@gmail.com,azharahmedm786@gmail.com")
+  const adminEmails = (process.env.ADMIN_NOTIFY_EMAILS || "moveeasyblr@gmail.com,azharahmedm786@gmail.com")
     .split(",").map(e => e.trim()).filter(Boolean);
 
   const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#1a2744;line-height:1.6;">

@@ -1119,6 +1119,11 @@ async function handleGetPartnerPortalSummary(data, context, deps) {
     throw new PartnerError("permission-denied", "You can only view your own partner portal data.");
   }
 
+  const callerClaimRole = String(context.auth.token && context.auth.token.role || "").toLowerCase();
+  if (!isAdmin && callerClaimRole === "driver") {
+    throw new PartnerError("permission-denied", "Driver-only accounts cannot access partner portal endpoints.");
+  }
+
   let partnerSnap = null;
   let partnerDocId = requestedPartnerDocId || callerUid;
 
@@ -1146,7 +1151,7 @@ async function handleGetPartnerPortalSummary(data, context, deps) {
   if (!isAdmin && p.uid && p.uid !== callerUid && partnerDocId !== callerUid) {
     throw new PartnerError("permission-denied", "Access denied to this partner profile.");
   }
-  if (!isAdmin && (p.active === false || ["suspended", "inactive", "rejected"].includes(String(p.partnerStatus || "").toLowerCase()))) {
+  if (!isAdmin && (p.active === false || p.partnerAccessRevoked === true || ["suspended", "inactive", "rejected", "revoked"].includes(String(p.partnerStatus || "").toLowerCase()))) {
     throw new PartnerError("permission-denied", "Your partner account is suspended or inactive.");
   }
 

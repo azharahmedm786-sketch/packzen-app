@@ -70,7 +70,7 @@
       '<button type="button" data-cb style="flex:1;min-width:120px;border:1px solid rgba(10,40,28,.2);background:#fff;color:#0C1A14;font-weight:700;border-radius:999px;padding:10px 12px;cursor:pointer">Request a call-back</button>' +
       '<a href="tel:+919945095453" style="flex:1 1 100%;text-align:center;color:#147A45;font-weight:700;text-decoration:none;padding:4px">or call 99450 95453 (8 AM – 9 PM)</a></div>';
     card.querySelector("button[aria-label=Close]").onclick = function () { card.remove(); };
-    card.querySelector("[data-cb]").onclick = function () { card.remove(); if (typeof window.pzOpenCallback === "function") window.pzOpenCallback("move"); else location.href = "/index.html#callback"; };
+    card.querySelector("[data-cb]").onclick = function () { card.remove(); if (typeof window.pzOpenCallback === "function") window.pzOpenCallback("move"); else location.href = "/index.html#quote"; };
     document.body.appendChild(card);
   };
 

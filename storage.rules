@@ -45,6 +45,9 @@ service firebase.storage {
 
     function isApprovedPartner(uid) {
       return isActiveUser()
+        && request.auth.token.get('role', '') != 'driver'
+        && (!firestore.exists(/databases/(default)/documents/users/$(uid))
+            || firestore.get(/databases/(default)/documents/users/$(uid)).data.get('partnerAccessRevoked', false) != true)
         && firestore.exists(/databases/(default)/documents/partners/$(uid))
         && firestore.get(/databases/(default)/documents/partners/$(uid)).data.verificationStatus == 'approved'
         && firestore.get(/databases/(default)/documents/partners/$(uid)).data.get('partnerStatus', 'active') == 'active'
@@ -95,7 +98,8 @@ service firebase.storage {
             && (firestore.get(/databases/(default)/documents/bookings/$(bookingId)).data.get('customerUid', '') == request.auth.uid
                 || firestore.get(/databases/(default)/documents/bookings/$(bookingId)).data.get('driverUid', '') == request.auth.uid
                 || (isApprovedPartner(request.auth.uid)
-                    && firestore.get(/databases/(default)/documents/bookings/$(bookingId)).data.get('assignedPartnerId', '') == request.auth.uid)));
+                    && (firestore.get(/databases/(default)/documents/bookings/$(bookingId)).data.get('assignedPartnerId', '') == request.auth.uid
+                        || firestore.get(/databases/(default)/documents/bookings/$(bookingId)).data.get('partnerDocId', '') == request.auth.uid))));
     }
 
     function isAssignedBookingDriver(bookingId) {

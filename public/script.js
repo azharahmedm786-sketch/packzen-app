@@ -1710,7 +1710,27 @@ async function startPayment() {
   const payBtn = document.getElementById("btnPayOnline");
   if (payBtn) { payBtn.disabled = true; payBtn.innerText = "Processing..."; }
 
-  if (!currentUser) { showToast("👋 Please login to book."); openAuthModal("login"); isProcessingPayment = false; if (payBtn) { payBtn.disabled = false; payBtn.innerText = "Pay Now"; } return; }
+  if (window.PackZenCustomerAuth && typeof window.PackZenCustomerAuth.requireVerifiedCustomer === "function") {
+    try {
+      const profile = await window.PackZenCustomerAuth.requireVerifiedCustomer({
+        title: "Verify mobile to complete booking",
+        reason: "One-time SMS verification protects your booking and sends status updates."
+      });
+      if (!profile) { isProcessingPayment = false; if (payBtn) { payBtn.disabled = false; payBtn.innerText = "Pay Now"; } return; }
+      currentUser = window._firebase?.auth?.currentUser || currentUser;
+      const nEl = document.getElementById("custName");
+      const pEl = document.getElementById("custPhone");
+      const eEl = document.getElementById("custEmail");
+      if (nEl && !nEl.value.trim() && profile.name) nEl.value = profile.name;
+      if (pEl && profile.phone10) pEl.value = profile.phone10;
+      if (eEl && !eEl.value.trim() && profile.email) eEl.value = profile.email;
+    } catch (authErr) {
+      showToast("⚠️ " + (authErr?.message || "Please sign in to book."));
+      isProcessingPayment = false; if (payBtn) { payBtn.disabled = false; payBtn.innerText = "Pay Now"; } return;
+    }
+  } else if (!currentUser) {
+    showToast("👋 Please login to book."); openAuthModal("login"); isProcessingPayment = false; if (payBtn) { payBtn.disabled = false; payBtn.innerText = "Pay Now"; } return;
+  }
   if (!document.getElementById("tncAccepted")?.checked) { showToast("⚠️ Please accept the Terms & Conditions."); isProcessingPayment = false; if (payBtn) { payBtn.disabled = false; payBtn.innerText = "Pay Now"; } return; }
 
   const name = document.getElementById("custName")?.value?.trim();
@@ -2036,7 +2056,26 @@ function notifyOwner(bookingRef, name, phone, pickup, drop, date, total, payment
 /* ============================================
 BOOK WITHOUT PAYMENT
 ============================================ */
-function bookWithoutPayment() {
+async function bookWithoutPayment() {
+  if (window.PackZenCustomerAuth && typeof window.PackZenCustomerAuth.requireVerifiedCustomer === "function") {
+    try {
+      const profile = await window.PackZenCustomerAuth.requireVerifiedCustomer({
+        title: "Verify mobile to confirm booking",
+        reason: "Quick SMS OTP verification is required before confirming Pay-on-Delivery bookings."
+      });
+      if (!profile) return;
+      currentUser = window._firebase?.auth?.currentUser || currentUser;
+      const nEl = document.getElementById("custName");
+      const pEl = document.getElementById("custPhone");
+      const eEl = document.getElementById("custEmail");
+      if (nEl && !nEl.value.trim() && profile.name) nEl.value = profile.name;
+      if (pEl && profile.phone10) pEl.value = profile.phone10;
+      if (eEl && !eEl.value.trim() && profile.email) eEl.value = profile.email;
+    } catch (authErr) {
+      showToast("⚠️ " + (authErr?.message || "Please login to book."));
+      return;
+    }
+  }
   const activeUser = currentUser || window._firebase?.auth?.currentUser;
   if (!activeUser) { showToast("👋 Please login to book."); openAuthModal("login"); return; }
   if (!document.getElementById("tncAccepted")?.checked) { showToast("⚠️ Please accept the Terms & Conditions to continue."); return; }
@@ -2713,12 +2752,31 @@ function updateTrackBanner(b) {
     }
   }
   const banner = document.getElementById("trackOrderBanner");
+  const serviceDateEl = document.getElementById("tobServiceDate");
+  if (serviceDateEl) {
+    const svc = _bookingTitle(b || {});
+    const dt = [b?.date, window.PackZenBookingFormat ? window.PackZenBookingFormat.timeLabel(b) : ""].filter(Boolean).join(" · ");
+    serviceDateEl.textContent = [svc, dt].filter(Boolean).join(" — ");
+  }
+  const nextStepEl = document.getElementById("tobNextStep");
+  if (nextStepEl) {
+    const ps = window.PackZenPaymentState ? window.PackZenPaymentState.summarize(b || {}) : null;
+    nextStepEl.textContent = _nextAction(b || {}, ps);
+  }
+  if (b.driverName || b.driverPhone) {
+    const dRow = document.getElementById("tobDriverRow");
+    const dName = document.getElementById("tobDriverName");
+    const dPhone = document.getElementById("tobDriverPhone");
+    if (dRow) dRow.style.display = "flex";
+    if (dName) dName.textContent = b.driverName ? ("Team: " + b.driverName) : "Team assigned";
+    if (dPhone && b.driverPhone) { dPhone.href = "tel:" + String(b.driverPhone).replace(/[^+\d]/g, ""); dPhone.style.display = "inline"; }
+    else if (dPhone) { dPhone.style.display = "none"; }
+  }
   if (b.status === "delivered" && banner) {
     banner.style.background = "linear-gradient(135deg,#15803d,#16a34a)";
 
-
     const title = banner.querySelector(".tob-title");
-    if (title) title.textContent = "🎉 Your Move is Complete!";
+    if (title) title.textContent = "🎉 Your Booking is Complete!";
   }
 }
 
@@ -2759,8 +2817,8 @@ function dismissTrackBanner() {
 }
 
 function openTrackingOrLogin() {
-  if (!currentUser) { showToast("💡 Create an account to track your booking!"); openAuthModal("login"); return; }
-  openTrackingModal();
+  if (!currentUser) { showToast("💡 Sign in to view your bookings."); openAuthModal("login"); return; }
+  openDashboard();
 }
 
 /* ============================================
@@ -2805,20 +2863,11 @@ let trackingMinimized = false;
 
 function openTrackingModal() {
   document.getElementById("userDropdown")?.classList.remove("open");
-
   if (!currentUser) {
     openAuthModal("login");
     return;
   }
-
-  trackingMinimized = false;
-
-  const modal = document.getElementById("trackingModal");
-
-  modal.style.display = "flex";
-  modal.classList.remove("tracking-minimized");
-
-  loadTrackingData();
+  openDashboard();
 }
 
 function closeTrackingModal() {
@@ -3243,6 +3292,26 @@ function closeUserMenu() { document.getElementById("userDropdown")?.classList.re
 /* ============================================
 AUTH MODAL
 ============================================ */
+async function openMobileOtpLogin() {
+  closeAuthModal();
+  if (!window.PackZenCustomerAuth) {
+    showToast("⚠️ Mobile OTP service is loading. Please try again.");
+    return;
+  }
+  try {
+    const profile = await window.PackZenCustomerAuth.requireVerifiedCustomer({
+      title: "Sign in with Mobile OTP",
+      reason: "Enter your 10-digit Indian mobile number to receive a 6-digit SMS verification code."
+    });
+    if (profile) {
+      currentUser = window._firebase?.auth?.currentUser || currentUser;
+      showToast("👋 Welcome back" + (profile.name ? (", " + profile.name.split(" ")[0]) : "") + "!");
+    }
+  } catch (err) {
+    showToast("⚠️ " + (err?.message || "Could not verify mobile number."));
+  }
+}
+
 function openAuthModal(panel = "login") {
   document.getElementById("authModal").style.display = "flex";
   switchPanel(panel === "login" ? "panelLogin" : "panelSignup");
@@ -3393,6 +3462,9 @@ async function verifySignupOtp() {
       if (!token) throw new Error("No sign-in token returned.");
 
       await auth.signInWithCustomToken(token);
+      if (window.PackZenCustomerAuth) {
+        await window.PackZenCustomerAuth.syncCustomerProfile({ name: firstName + " " + lastName, email, forceRefresh: true }).catch(() => {});
+      }
 
       pendingSignupData = null;
       closeSignupOtpModal();
@@ -3445,7 +3517,11 @@ async function loginUser() {
         showError("loginError", roleRedirectMessage(role));
         return;
       }
-      await db.collection("users").doc(cred.user.uid).update({ lastLoginAt: firebase.firestore.FieldValue.serverTimestamp() }).catch(()=>{});
+      if (window.PackZenCustomerAuth) {
+        await window.PackZenCustomerAuth.syncCustomerProfile({ forceRefresh: true }).catch(() => {});
+      } else {
+        await db.collection("users").doc(cred.user.uid).update({ lastLoginAt: firebase.firestore.FieldValue.serverTimestamp() }).catch(()=>{});
+      }
       closeAuthModal();
       showToast("✅ Login successful");
     } catch (err) {
@@ -3484,6 +3560,14 @@ async function signOutUser() {
 
 function showCompletePhoneModal() {
   const m = document.getElementById("completePhoneModal");
+  const otpBox = document.getElementById("completePhoneOtpBox");
+  const sendBtn = document.getElementById("completePhoneSendBtn");
+  const confirmBtn = document.getElementById("completePhoneConfirmBtn");
+  const errEl = document.getElementById("completePhoneError");
+  if (otpBox) otpBox.style.display = "none";
+  if (sendBtn) { sendBtn.style.display = "block"; sendBtn.disabled = false; sendBtn.textContent = "Send Verification OTP →"; }
+  if (confirmBtn) { confirmBtn.style.display = "none"; confirmBtn.disabled = false; }
+  if (errEl) errEl.textContent = "";
   if (m) m.style.display = "flex";
 }
 window.closeCompletePhoneModal = function () {
@@ -3493,45 +3577,72 @@ window.closeCompletePhoneModal = function () {
 window.saveCompletePhone = async function () {
   const input = document.getElementById("completePhoneInput");
   const errEl = document.getElementById("completePhoneError");
-  const phone = (input?.value || "").trim();
-  if (!/^\d{10}$/.test(phone)) {
-    if (errEl) errEl.textContent = "Enter a valid 10-digit phone number.";
+  const sendBtn = document.getElementById("completePhoneSendBtn");
+  const confirmBtn = document.getElementById("completePhoneConfirmBtn");
+  const otpBox = document.getElementById("completePhoneOtpBox");
+  const phone = (input?.value || "").trim().replace(/\D/g, "").slice(-10);
+  if (!/^[6-9]\d{9}$/.test(phone)) {
+    if (errEl) errEl.textContent = "Enter a valid 10-digit Indian mobile number.";
+    return;
+  }
+  if (!window.PackZenCustomerAuth) {
+    if (errEl) errEl.textContent = "Phone verification service unavailable — try refreshing.";
     return;
   }
   try {
-    const { auth, db } = window._firebase;
-    const uid = auth.currentUser?.uid;
-    if (!uid) return;
-    await db.collection("users").doc(uid).update({ phone });
-    closeCompletePhoneModal();
-    showToast("📱 Phone number saved!");
+    if (errEl) errEl.textContent = "";
+    if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "Sending OTP…"; }
+    await window.PackZenCustomerAuth.sendPhoneOtp(phone);
+    if (otpBox) otpBox.style.display = "block";
+    if (sendBtn) sendBtn.style.display = "none";
+    if (confirmBtn) confirmBtn.style.display = "block";
+    document.getElementById("completePhoneOtpCode")?.focus();
   } catch (e) {
-    if (errEl) errEl.textContent = "Could not save right now — please try again.";
+    if (errEl) errEl.textContent = (e && e.message) || "Could not send SMS OTP right now.";
+    if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = "Send Verification OTP →"; }
   }
 };
-// After OAuth sign-in, Google/Apple never supply a phone number, so the
-// user's own /users doc may have phone empty. Check once and prompt —
-// this only ever reads/writes the signed-in user's own doc, which
-// Firestore rules already allow (isOwner(uid) update, no role change).
+window.confirmCompletePhoneOtp = async function () {
+  const otpInput = document.getElementById("completePhoneOtpCode");
+  const errEl = document.getElementById("completePhoneError");
+  const confirmBtn = document.getElementById("completePhoneConfirmBtn");
+  const code = (otpInput?.value || "").trim();
+  if (!/^\d{6}$/.test(code)) {
+    if (errEl) errEl.textContent = "Enter the 6-digit SMS code.";
+    return;
+  }
+  try {
+    if (errEl) errEl.textContent = "";
+    if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = "Verifying…"; }
+    await window.PackZenCustomerAuth.confirmPhoneOtp(code, { forceRefresh: true });
+    closeCompletePhoneModal();
+    showToast("📱 Mobile number verified and saved!");
+    if (typeof loadProfileData === "function") loadProfileData();
+  } catch (e) {
+    if (errEl) errEl.textContent = (e && e.message) || "Invalid or expired OTP.";
+    if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = "Verify & Save Number →"; }
+  }
+};
+// Check server-synced verified phone after OAuth sign-in.
 async function checkAndPromptPhone() {
   try {
+    if (window.PackZenCustomerAuth) {
+      const profile = await window.PackZenCustomerAuth.getVerifiedProfile({ refresh: true });
+      if (profile && !profile.phoneVerified) showCompletePhoneModal();
+      return;
+    }
     const { auth, db } = window._firebase;
     const uid = auth.currentUser?.uid;
     if (!uid) return;
     const snap = await db.collection("users").doc(uid).get();
-    const phone = snap.data()?.phone;
-    if (!phone) showCompletePhoneModal();
-  } catch (e) { /* non-blocking — never let this break sign-in */ }
+    if (!snap.data()?.phoneVerified) showCompletePhoneModal();
+  } catch (e) { /* non-blocking */ }
 }
 async function _handleOAuthUser(functionsRef) {
-  // Profile creation/merge happens server-side (syncOAuthUserProfile) via
-  // the Admin SDK — provider identity is read from the verified ID token,
-  // not passed by the client. This replaces the old client-side
-  // `emailSnap` Firestore query, which Firestore Security Rules correctly
-  // rejected (a signed-in user can only read/write their own /users doc,
-  // not query the whole collection by email) and which also attempted to
-  // delete a *different* user's document from the client — both are
-  // privileged operations that belong on the server, not in the browser.
+  if (window.PackZenCustomerAuth) {
+    const profile = await window.PackZenCustomerAuth.syncCustomerProfile({ forceRefresh: true }).catch(() => null);
+    if (profile && profile.role) return profile.role;
+  }
   const result = await functionsRef.httpsCallable("syncOAuthUserProfile")();
   return result?.data?.role || "customer";
 }
@@ -3729,20 +3840,21 @@ async function applyPromoCode() {
     try {
       const snap = await db.collection("promos").doc(code).get();
       if (!snap.exists) {
-        const refSnap = await db.collection("users").where("referralCode","==",code).get();
-        if (!refSnap.empty && currentUser && refSnap.docs[0].id !== currentUser.uid) {
-          promoDiscount = window.PackZenPricing?.config?.discounts?.referralAmount || 200;
-          appliedPromoCode = code;
-          msgEl.textContent = "🎉 Referral code applied! ₹" + promoDiscount + " discount.";
-          msgEl.className = "promo-msg promo-success";
-          // Re-run the pricing engine with the updated promoDiscount
-          if (window._lastCalculatedKm) {
-            runQuoteEngine(window._lastCalculatedKm, { silent: true });
-          } else {
-            updatePriceDisplay();
+        try {
+          const refRes = await window._firebase.functions.httpsCallable("validateReferralCode")({ code });
+          if (refRes?.data?.valid && refRes.data.discountAmount > 0) {
+            promoDiscount = refRes.data.discountAmount;
+            appliedPromoCode = code;
+            msgEl.textContent = "🎉 Referral code applied! ₹" + promoDiscount + " discount.";
+            msgEl.className = "promo-msg promo-success";
+            if (window._lastCalculatedKm) {
+              runQuoteEngine(window._lastCalculatedKm, { silent: true });
+            } else {
+              updatePriceDisplay();
+            }
+            return;
           }
-          return;
-        }
+        } catch (_) {}
         msgEl.textContent = "Invalid promo code."; msgEl.className = "promo-msg promo-error"; return;
       }
       const promo = snap.data();
@@ -3816,18 +3928,92 @@ DASHBOARD TABS
 function closeDashboard() { document.getElementById("dashboardModal").style.display = "none"; }
 
 function switchDashTab(tab, el) {
-["dashBookings","dashAddresses","dashReferral","dashProfile","dashAdmin"].forEach(id => {
+["dashBookings","dashEnquiries","dashAddresses","dashReferral","dashProfile","dashAdmin"].forEach(id => {
   const panel = document.getElementById(id);
     if (panel) panel.style.display = "none";
   });
   document.querySelectorAll(".dash-tab").forEach(t => { t.classList.remove("active"); t.setAttribute("aria-selected", "false"); });
   const target = document.getElementById("dash" + tab.charAt(0).toUpperCase() + tab.slice(1));
   if (target) target.style.display = "block";
-  if (el) { el.classList.add("active"); el.setAttribute("aria-selected", "true"); }
+  const tabEl = el || document.querySelector(`.dash-tab[data-tab="${tab}"]`);
+  if (tabEl) { tabEl.classList.add("active"); tabEl.setAttribute("aria-selected", "true"); }
   if (tab === "referral") loadReferralData();
   if (tab === "bookings") loadUserBookings();
+  if (tab === "enquiries") loadCustomerEnquiries();
   if (tab === "profile") loadProfileData();
   if (tab === "addresses") loadUserAddresses();
+}
+
+async function openCustomerEnquiries() {
+  document.getElementById("userDropdown")?.classList.remove("open");
+  if (!currentUser) { openAuthModal("login"); return; }
+  await openDashboard();
+  switchDashTab("enquiries");
+}
+
+async function loadCustomerEnquiries() {
+  const list = document.getElementById("enquiriesList");
+  if (!list || !currentUser || !window._firebase?.functions) return;
+  list.innerHTML = '<div class="pz-state" role="status"><p>Loading your enquiries &amp; quotes…</p></div>';
+  try {
+    const res = await window._firebase.functions.httpsCallable("getCustomerEnquiries")({});
+    const enquiries = Array.isArray(res?.data?.enquiries) ? res.data.enquiries : [];
+    const quotesSnap = await window._firebase.db.collection("quotes").where("uid", "==", currentUser.uid).orderBy("createdAt", "desc").limit(10).get().catch(() => null);
+    const quotes = quotesSnap ? quotesSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
+
+    if (!enquiries.length && !quotes.length) {
+      list.innerHTML = '<div class="pz-state"><h3>No enquiries or quotes yet</h3><p>Saved quotes and service enquiries across Logistics, Home Services &amp; Digital will appear here.</p></div>';
+      return;
+    }
+    const stageLabels = {
+      incomplete: "Draft Saved",
+      unverified_attempt: "Needs Phone Verify",
+      new: "Enquiry Received",
+      contacted: "Advisor Contacted",
+      follow_up: "Follow Up",
+      quotation_sent: "Quotation Sent",
+      quoted: "Quotation Sent",
+      negotiation: "In Discussion",
+      converted: "Booked",
+      booked: "Booked",
+      rejected: "Closed",
+      not_reachable: "Missed Call",
+      closed: "Closed",
+      lost: "Closed"
+    };
+    const divLabels = { logistics: "Logistics", home_services: "Home Services", digital: "PackZen Digital" };
+    let html = "";
+    if (enquiries.length) {
+      html += enquiries.map(e => {
+        const div = divLabels[e.division] || "PackZen";
+        const st = stageLabels[e.status || e.leadStatus] || (e.status || "New");
+        const isDraft = e.status === "incomplete" || e.leadStatus === "incomplete";
+        const resumeUrl = (typeof e.originalPageUrl === "string" && e.originalPageUrl.startsWith("/")) ? escapeHTML(e.originalPageUrl) : "/";
+        const dt = e.createdAtMs ? new Date(e.createdAtMs).toLocaleDateString("en-IN") : "";
+        return `<article class="bk-card" style="margin-bottom:10px;">
+          <div class="pz-bk-head">
+            <div>
+              <div class="pz-bk-title">${escapeHTML(e.service || div)}</div>
+              <div class="pz-bk-sub">${escapeHTML(div)}${dt ? " · " + escapeHTML(dt) : ""}</div>
+            </div>
+            <span class="pz-badge pz-badge--${isDraft ? "pending" : "confirmed"}">${escapeHTML(st)}</span>
+          </div>
+          ${e.message ? `<div class="pz-bk-next">${escapeHTML(String(e.message).slice(0, 180))}</div>` : ""}
+          <div class="bk-actions" style="margin-top:8px;">
+            ${isDraft ? `<a class="bk-btn" href="${resumeUrl}" style="background:#0057ff;color:#fff;text-decoration:none;">Resume Enquiry →</a>` : ""}
+            <a class="bk-btn" href="https://wa.me/919945095453?text=${encodeURIComponent("Hi PackZen, following up on my " + div + " enquiry.")}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">💬 Chat with Advisor</a>
+          </div>
+        </article>`;
+      }).join("");
+    }
+    if (quotes.length) {
+      html += '<div style="margin:14px 0 8px;font-weight:800;font-size:0.9rem;">Saved Instant Quotes (' + quotes.length + ')</div>' +
+        quotes.map(q => `<div class="quote-item"><strong>Quote #${escapeHTML(q.id.slice(0, 8))}</strong> · ${escapeHTML(q.pickup || "Bangalore")} → ${escapeHTML(q.drop || "")}<div style="font-size:0.82rem;color:var(--text-muted);margin-top:4px;">Est. ${_rupees(q.price)} · ${escapeHTML(q.status || "Saved")}</div></div>`).join("");
+    }
+    list.innerHTML = html;
+  } catch (err) {
+    list.innerHTML = '<div class="pz-state" role="alert"><p>Could not load enquiries right now. Try again shortly.</p><button type="button" class="pz-btn pz-btn--secondary" onclick="loadCustomerEnquiries()">Retry</button></div>';
+  }
 }
 
 function loadUserDigitalProjects() {
@@ -3966,7 +4152,7 @@ function _nextAction(b, ps) {
     // Unassigned bookings already show the "will appear here once assigned" line.
     case "confirmed": return b.driverName ? "Your crew is assigned. We'll update you on the day." : "";
     case "assigned": return "Keep your OTP ready. Share it only when the job is complete.";
-    case "packing": case "transit": return "Your job is in progress. Track it live from Tracking.";
+    case "packing": case "transit": return "Your team is on the way. Keep your completion code ready until the job finishes.";
     case "delivered": case "completed":
       if (ps && ps.known && ps.balanceDue > 0) return "Balance of " + _rupees(ps.balanceDue) + " is due.";
       return "All done. Rate your experience and download your invoice.";
@@ -3994,9 +4180,9 @@ function renderBookingCard(b, id) {
   const canClaim = status === "delivered" && !b.damageClaimed;
   // Level 2: the customer can pay the remaining balance online on an active booking.
   const canPayBalance = !!(ps && ps.known && ps.balanceDue > 0 && ["confirmed", "assigned", "packing", "transit"].includes(status));
-  const showActionRow = (!["transit", "delivered", "cancelled"].includes(status) || canRate || canClaim) || canPayBalance;
   // Phase 1: the completion code is server-side and shown only while the job is in transit.
   const showOtp = b.status === "transit"; // completion stage only
+  const showActionRow = canReschedule || showOtp || canPayBalance || canCancel || canRate || canClaim || status !== "cancelled";
   const dateTxt = [b.date, window.PackZenBookingFormat ? window.PackZenBookingFormat.timeLabel(b) : ""]
     .filter(v => typeof v === "string" && v.trim()).join(" · ") || "Date to be confirmed";
 
@@ -4181,10 +4367,7 @@ function loadUserInvoices() {
     }).catch(err => { console.error("Error loading invoices:", err); list.innerHTML = '<div class="dash-empty">Error loading invoices.</div>'; });
 }
 
-function downloadInvoice(bookingId) {
-  showToast("📄 Generating invoice... (Simulation)");
-  setTimeout(() => showToast("✅ Invoice downloaded!"), 1500);
-}
+/* Duplicate simulation stub removed — real jsPDF downloadInvoice(docId) is defined below. */
 
 function loadUserReviews() {
   if (!currentUser || !window._firebase) return;
@@ -4229,28 +4412,121 @@ function loadUserReviews() {
 }
 function loadProfileData() {
   if (!currentUser || !window._firebase) return;
-  window._firebase.db.collection("users").doc(currentUser.uid).get().then(doc => {
-    if (!doc.exists) return;
-    const d = doc.data();
-    if (document.getElementById("profileName")) document.getElementById("profileName").value = d.name || "";
+  const loadFromServerOrDoc = async () => {
+    const profile = window.PackZenCustomerAuth
+      ? await window.PackZenCustomerAuth.getVerifiedProfile({ refresh: true }).catch(() => null)
+      : null;
+    const snap = await window._firebase.db.collection("users").doc(currentUser.uid).get().catch(() => null);
+    const d = Object.assign({}, snap?.data() || {}, profile || {});
+    if (document.getElementById("profileName")) document.getElementById("profileName").value = d.name || currentUser.displayName || "";
     if (document.getElementById("profileEmail")) document.getElementById("profileEmail").value = d.email || currentUser.email || "";
     if (document.getElementById("profilePhone")) document.getElementById("profilePhone").value = d.phone || "";
     if (document.getElementById("prefEmail")) document.getElementById("prefEmail").checked = d.prefEmail !== false;
     if (document.getElementById("prefSMS")) document.getElementById("prefSMS").checked = d.prefSMS !== false;
-  }).catch(() => {});
+    if (document.getElementById("prefMarketing")) document.getElementById("prefMarketing").checked = Boolean(d.marketingConsent);
+
+    const emailBadge = document.getElementById("profileEmailBadge");
+    const verifyEmailBtn = document.getElementById("btnVerifyEmail");
+    const emailVerified = Boolean(currentUser.emailVerified || d.emailVerified);
+    if (emailBadge) {
+      emailBadge.textContent = (d.email || currentUser.email) ? (emailVerified ? "✓ Verified" : "Unverified") : "Not added";
+      emailBadge.style.color = emailVerified ? "#16a34a" : "#d97706";
+    }
+    if (verifyEmailBtn) verifyEmailBtn.style.display = ((d.email || currentUser.email) && !emailVerified) ? "inline-flex" : "none";
+
+    const phoneBadge = document.getElementById("profilePhoneBadge");
+    const phoneVerified = Boolean(d.phoneVerified || currentUser.phoneNumber);
+    if (phoneBadge) {
+      phoneBadge.textContent = d.phone ? (phoneVerified ? "✓ OTP Verified" : "Unverified") : "Not verified";
+      phoneBadge.style.color = phoneVerified ? "#16a34a" : "#d97706";
+    }
+
+    const providers = Array.isArray(currentUser.providerData) ? currentUser.providerData.map(p => p.providerId).filter(Boolean) : [];
+    const provLabel = providers.map(p => p === "phone" ? "Mobile OTP" : (p === "google.com" ? "Google" : (p === "password" ? "Email & Password" : p)));
+    const provEl = document.getElementById("profileProvidersList");
+    if (provEl) provEl.textContent = "Sign-in methods: " + (provLabel.length ? provLabel.join(", ") : "Standard");
+    const linkGoogleBtn = document.getElementById("btnLinkGoogle");
+    if (linkGoogleBtn) linkGoogleBtn.style.display = providers.includes("google.com") ? "none" : "inline-flex";
+  };
+  loadFromServerOrDoc();
 }
 
-function saveProfile() {
+async function saveProfile() {
   if (!currentUser || !window._firebase) return;
   const name = document.getElementById("profileName")?.value.trim();
   const msgEl = document.getElementById("profileMsg");
   if (!name) { if (msgEl) { msgEl.textContent = "Name cannot be empty."; msgEl.style.color = "#dc2626"; } return; }
-  window._firebase.db.collection("users").doc(currentUser.uid).update({ name })
-    .then(() => {
-      currentUser.updateProfile({ displayName: name });
-      if (msgEl) { msgEl.textContent = "✅ Profile saved!"; msgEl.style.color = "#16a34a"; }
-      updateNavForUser(currentUser);
-    }).catch(e => { if (msgEl) { msgEl.textContent = "Error: " + e.message; msgEl.style.color = "#dc2626"; } });
+  try {
+    if (window.PackZenCustomerAuth) {
+      await window.PackZenCustomerAuth.syncCustomerProfile({
+        name,
+        marketingConsent: Boolean(document.getElementById("prefMarketing")?.checked),
+        forceRefresh: true
+      });
+    } else {
+      await window._firebase.db.collection("users").doc(currentUser.uid).update({ name });
+    }
+    await currentUser.updateProfile({ displayName: name }).catch(() => {});
+    if (msgEl) { msgEl.textContent = "✅ Profile saved!"; msgEl.style.color = "#16a34a"; }
+    updateNavForUser(currentUser);
+  } catch (e) {
+    if (msgEl) { msgEl.textContent = "Error: " + (e.message || "Could not save."); msgEl.style.color = "#dc2626"; }
+  }
+}
+
+async function resendProfileEmailVerification() {
+  if (!window.PackZenCustomerAuth) return;
+  try {
+    await window.PackZenCustomerAuth.resendEmailVerification();
+    showToast("📧 Verification link sent to your email.");
+  } catch (e) {
+    showToast("⚠️ " + (e?.message || "Could not send verification email."));
+  }
+}
+
+function requestEmailChangeFromProfile() {
+  const val = document.getElementById("profileNewEmail")?.value.trim();
+  requestEmailChange(val);
+}
+
+async function verifyPhoneFromProfile() {
+  if (!window.PackZenCustomerAuth) return;
+  try {
+    const profile = await window.PackZenCustomerAuth.requireVerifiedCustomer({
+      title: "Verify your mobile number",
+      reason: "Verify your 10-digit Indian mobile number with SMS OTP."
+    });
+    if (profile) {
+      showToast("✅ Mobile number verified!");
+      loadProfileData();
+    }
+  } catch (e) {
+    showToast("⚠️ " + (e?.message || "Verification cancelled."));
+  }
+}
+
+async function linkGoogleFromProfile() {
+  if (!window.PackZenCustomerAuth) return;
+  try {
+    await window.PackZenCustomerAuth.linkGoogleAccount();
+    showToast("✅ Google account linked!");
+    loadProfileData();
+  } catch (e) {
+    showToast("⚠️ " + (e?.message || "Could not link Google account."));
+  }
+}
+
+async function sendPasswordResetFromProfile() {
+  if (!currentUser?.email || !window._firebase?.auth) {
+    showToast("⚠️ Add an email address to use password reset.");
+    return;
+  }
+  try {
+    await window._firebase.auth.sendPasswordResetEmail(currentUser.email);
+    showToast("📧 Password reset email sent to " + currentUser.email);
+  } catch (e) {
+    showToast("⚠️ " + (e?.message || "Could not send reset email."));
+  }
 }
 
 function savePreferences() {
@@ -4259,13 +4535,18 @@ function savePreferences() {
     prefEmail: !!document.getElementById("prefEmail")?.checked,
     prefSMS: !!document.getElementById("prefSMS")?.checked
   }).catch(() => {});
+  if (window.PackZenCustomerAuth) {
+    window.PackZenCustomerAuth.syncCustomerProfile({
+      marketingConsent: Boolean(document.getElementById("prefMarketing")?.checked)
+    }).catch(() => {});
+  }
 }
 
 async function openProfile() {
   document.getElementById("userDropdown")?.classList.remove("open");
   if (!currentUser) { openAuthModal("login"); return; }
   await openDashboard();
-  switchDashTab("profile", document.querySelectorAll(".dash-tab")[3]);
+  switchDashTab("profile");
 }
 /* ============================================
 CANCEL / RESCHEDULE / RATE / DAMAGE
@@ -5326,16 +5607,23 @@ window.addEventListener("load", function () {
   }
 })();
 
-/* Deep link: /index.html#bookings opens My Bookings (sign-in first if needed) —
-   used by the assistant's "Reschedule / cancel" flow. */
+/* Deep link: /index.html#bookings, #enquiries, #profile or ?auth=login */
 (function () {
-  if (location.hash !== "#bookings") return;
+  var wantAuth = /[?&]auth=login\b/.test(location.search);
+  var tabMap = { "#enquiries": "enquiries", "#profile": "profile" };
+  var targetTab = location.hash === "#bookings" ? "bookings" : (tabMap[location.hash] || null);
+  if (location.hash !== "#bookings" && !targetTab && !wantAuth) return;
   var tries = 0, t = setInterval(function () {
     if (typeof openDashboard !== "function" || typeof firebase === "undefined" || !window._firebase) { if (++tries > 40) clearInterval(t); return; }
     clearInterval(t);
+    if (wantAuth && !window._firebase.auth.currentUser) {
+      if (typeof openAuthModal === "function") openAuthModal("login");
+      return;
+    }
+    if (!targetTab) return;
     window._firebase.auth.onAuthStateChanged(function (u) {
       if (!u) { if (typeof openAuthModal === "function") openAuthModal("login"); return; }
-      Promise.resolve(openDashboard()).then(function () { switchDashTab("bookings", document.querySelectorAll(".dash-tab")[0]); });
+      Promise.resolve(openDashboard()).then(function () { switchDashTab(targetTab); });
     });
   }, 250);
 })();

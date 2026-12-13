@@ -21,6 +21,32 @@ const serviceArea = require("./service-area");
 
 const REGION = "asia-south1";
 const STATUSES = ["new", "contacted", "quoted", "booked", "lost"];
+const ALL_STAGES = [
+  "new",
+  "incomplete",
+  "unverified_attempt",
+  "contacted",
+  "follow_up",
+  "quotation_sent",
+  "quoted",
+  "negotiation",
+  "converted",
+  "booked",
+  "rejected",
+  "not_reachable",
+  "closed",
+  "lost",
+];
+const STAGE_ALIASES = {
+  quotation_sent: "quoted",
+  converted: "booked",
+  closed: "lost",
+};
+function canonicalStage(raw) {
+  const s = String(raw || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!ALL_STAGES.includes(s)) return null;
+  return s;
+}
 const SERVICES = {
   move: "House / office shifting", parcel: "Parcel delivery", vehicle: "Bike / car transport",
   ac: "AC service & repair", electrician: "Electrician",
@@ -76,6 +102,7 @@ function validateLead(data, now) {
   const when = ["this_week", "two_weeks", "this_month", "later", "just_checking"].includes(d.when) ? d.when : "";
   const homeSize = ["1rk", "1bhk", "2bhk", "3bhk", "4bhk", "villa", "office"].includes(d.homeSize) ? d.homeSize : "";
   const page = str(d.page, 200);
+  const originalPageUrl = str(d.originalPageUrl || page, 300);
   // PackZen 3-Division Architecture: logistics, home_services, digital
   const DIGITAL = ["website", "ecommerce", "seo", "maintenance"];
   const HOME_SERVICES = ["ac", "appliance", "electrician", "plumber", "carpenter", "tv", "painting"];
@@ -89,10 +116,30 @@ function validateLead(data, now) {
   const email = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(emailRaw) ? emailRaw : "";
   if (emailRaw && !email) errors.push("Please enter a valid email address.");
   const business = division === "digital" ? str(d.business, 100) : "";
-  const budget = division === "digital" && ["under_10k", "10k_20k", "20k_50k", "50k_plus", "not_sure"].includes(d.budget) ? d.budget : "";
+  const budget = (["under_10k", "10k_20k", "20k_50k", "50k_plus", "not_sure"].includes(d.budget) ? d.budget : "");
+  const timeline = str(d.timeline, 60);
   const contactPref = ["call", "whatsapp", "email"].includes(d.contactPref) ? d.contactPref : "";
-  const value = { name, phone, service, serviceLabel: SERVICES[service], area, notes, date, lang, page, when, homeSize, consent: true, division };
+  const requirements = {};
+  if (d.requirements && typeof d.requirements === "object" && !Array.isArray(d.requirements)) {
+    for (const k of Object.keys(d.requirements).slice(0, 20)) {
+      const rv = d.requirements[k];
+      if (typeof rv === "string" || typeof rv === "number" || typeof rv === "boolean") {
+        requirements[str(k, 40)] = typeof rv === "string" ? str(rv, 240) : rv;
+      }
+    }
+  }
+  const requestedStage = canonicalStage(d.stage);
+  const initialStatus = requestedStage === "unverified_attempt" ? "unverified_attempt" : "new";
+  const value = {
+    name, phone, service, serviceLabel: SERVICES[service], area, notes, date, lang, page,
+    when, homeSize, consent: true, division,
+  };
+  if (originalPageUrl && originalPageUrl !== page) value.originalPageUrl = originalPageUrl;
+  if (Object.keys(requirements).length) value.requirements = requirements;
+  if (timeline) value.timeline = timeline;
+  if (initialStatus !== "new") value.requestedStatus = initialStatus;
   if (division === "digital") Object.assign(value, { email: email || null, business: business || null, budget: budget || null, contactPref: contactPref || null });
+  else if (email) value.email = email;
   if (area) {
     const sa = serviceArea.checkAddress(area);
     value.inServiceArea = sa.ok || sa.reason === "unknown"; // unknown = just a locality name; keep the lead
@@ -110,19 +157,54 @@ async function upsertLead(deps, value, meta) {
   const since = nowMs - DEDUPE_HOURS * 3600e3;
   // single-field query (no composite index needed); filter the time window in code
   const dup = await deps.db.collection("leads").where("phone", "==", value.phone).limit(25).get();
-  const same = dup.docs.find((doc) => { const x = doc.data(); return x.service === value.service && x.status !== "lost" && (x.createdAtMs || 0) >= since; });
+  const same = dup.docs.find((doc) => {
+    const x = doc.data();
+    const isTerminal = ["lost", "closed", "rejected"].includes(x.status);
+    return x.service === value.service && !isTerminal && ((x.createdAtMs || 0) >= since || x.status === "incomplete");
+  });
   const touch = { at: nowMs, source: meta.source, page: value.page || null, notes: value.notes || null };
+  const verifiedFlag = meta.phoneVerified === true;
   if (same) {
-    await same.ref.update({ touches: deps.arrayUnion(touch), lastTouchAtMs: nowMs, updatedAt: deps.serverTimestamp(),
-      ...(value.notes ? { notes: (same.data().notes ? same.data().notes + "\n" : "") + value.notes } : {}) });
+    const prev = same.data() || {};
+    const upd = {
+      touches: deps.arrayUnion(touch),
+      lastTouchAtMs: nowMs,
+      updatedAt: deps.serverTimestamp(),
+      ...(value.notes ? { notes: (prev.notes ? prev.notes + "\n" : "") + value.notes } : {}),
+    };
+    if (meta.uid && !prev.uid) { upd.uid = meta.uid; upd.customerId = meta.uid; }
+    if (verifiedFlag) { upd.phoneVerified = true; upd.verificationStatus = "verified"; }
+    if (value.requirements) upd.requirements = Object.assign({}, prev.requirements || {}, value.requirements);
+    if (prev.status === "incomplete" || (prev.status === "unverified_attempt" && verifiedFlag)) {
+      upd.status = "new";
+      upd.formProgress = "submitted";
+      upd.slaAlerted = false;
+      upd.history = deps.arrayUnion({ at: nowMs, status: "new", by: meta.uid || "system", note: "Enquiry submitted" });
+    }
+    await same.ref.update(upd);
     return { id: same.id, merged: true };
   }
   const ref = deps.db.collection("leads").doc();
-  const leadDocData = Object.assign({}, value, {
-    status: "new", source: meta.source, channel: channelOf(meta.attribution, meta.source === "website-callback" ? "direct" : meta.source),
-    attribution: meta.attribution || {}, uid: meta.uid || null,
-    touches: [touch], createdAt: deps.serverTimestamp(), createdAtMs: nowMs, lastTouchAtMs: nowMs,
-    slaAlerted: false, history: [{ at: nowMs, status: "new", by: "system" }],
+  const initialStatus = value.requestedStatus || "new";
+  const cleanValue = Object.assign({}, value);
+  delete cleanValue.requestedStatus;
+  const leadDocData = Object.assign({}, cleanValue, {
+    status: initialStatus,
+    formProgress: initialStatus === "incomplete" ? "incomplete" : "submitted",
+    source: meta.source,
+    channel: channelOf(meta.attribution, meta.source === "website-callback" ? "direct" : meta.source),
+    attribution: meta.attribution || {},
+    uid: meta.uid || null,
+    customerId: meta.uid || null,
+    phoneVerified: verifiedFlag,
+    verificationStatus: verifiedFlag ? "verified" : "unverified",
+    consentAtMs: nowMs,
+    touches: [touch],
+    createdAt: deps.serverTimestamp(),
+    createdAtMs: nowMs,
+    lastTouchAtMs: nowMs,
+    slaAlerted: initialStatus === "unverified_attempt",
+    history: [{ at: nowMs, status: initialStatus, by: meta.uid || "system" }],
   });
 
   // PackZen 3.0: Enqueue transactional outbox event(s) atomically with the lead creation.
@@ -147,7 +229,8 @@ async function upsertLead(deps, value, meta) {
 
 /** Pick the lead a new booking belongs to: newest open lead with that phone in the last 30 days. */
 function pickLeadForBooking(leadDocs, nowMs) {
-  const open = leadDocs.filter((l) => !["booked", "lost"].includes(l.status) && (nowMs - (l.createdAtMs || 0)) <= 30 * 86400e3);
+  const closed = ["booked", "converted", "lost", "rejected", "closed"];
+  const open = leadDocs.filter((l) => !closed.includes(l.status) && (nowMs - (l.createdAtMs || 0)) <= 30 * 86400e3);
   open.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
   return open[0] || null;
 }
@@ -164,11 +247,28 @@ exports.submitLead = functions.region(REGION).https.onCall(async (data, context)
   if (!rl.ok) throw new functions.https.HttpsError("resource-exhausted", "Too many requests. Please call us on 9945095453.");
   const v = validateLead(data);
   if (!v.ok) throw new functions.https.HttpsError("invalid-argument", v.errors.join(" "));
+  let phoneVerified = false;
+  const uid = context && context.auth ? context.auth.uid : null;
+  if (uid) {
+    const tokenPhone = normalizePhone(context.auth.token && context.auth.token.phone_number);
+    if (tokenPhone && tokenPhone === v.value.phone) {
+      phoneVerified = true;
+    } else {
+      const uSnap = await db.collection("users").doc(uid).get().catch(() => null);
+      const ud = uSnap && uSnap.exists ? (uSnap.data() || {}) : null;
+      if (ud && ud.phoneVerified === true && normalizePhone(ud.phone) === v.value.phone) {
+        phoneVerified = true;
+      }
+    }
+  }
+  const source = cleanAttribution(data.attribution) && data.source === "digital-form"
+    ? "digital-form"
+    : (data && data.source === "home-services-form" ? "home-services-form" : "website-callback");
   const res = await upsertLead({ db, now: () => Date.now(), serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
     arrayUnion: (x) => admin.firestore.FieldValue.arrayUnion(x) },
-  v.value, { source: "website-callback", attribution: cleanAttribution(data.attribution), uid: context.auth ? context.auth.uid : null });
-  functions.logger.info("lead_submitted", { leadId: res.id, merged: res.merged, service: v.value.service });
-  return { ok: true };
+  v.value, { source, attribution: cleanAttribution(data.attribution), uid, phoneVerified });
+  functions.logger.info("lead_submitted", { leadId: res.id, merged: res.merged, service: v.value.service, phoneVerified });
+  return { ok: true, leadId: res.id, merged: res.merged, phoneVerified };
 });
 
 exports.onBookingLinkLead = functions.region(REGION).firestore.document("bookings/{bookingId}").onCreate(async (snap, context) => {
@@ -252,4 +352,4 @@ exports.abandonedQuoteSweep = functions.region(REGION).pubsub.schedule("every 60
   return null;
 });
 
-exports._leads = { sweepAbandonedQuotes,  validateLead, upsertLead, pickLeadForBooking, channelOf, cleanAttribution, normalizePhone, STATUSES, SERVICES };
+exports._leads = { sweepAbandonedQuotes, validateLead, upsertLead, pickLeadForBooking, channelOf, cleanAttribution, normalizePhone, canonicalStage, STATUSES, ALL_STAGES, STAGE_ALIASES, SERVICES };

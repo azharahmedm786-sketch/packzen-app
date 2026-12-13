@@ -880,7 +880,8 @@ function setupDocUpload(inputId, field, previewId) {
     var bar = progressWrap ? qs(".upload-progress-bar", progressWrap) : null;
     if (progressWrap) progressWrap.classList.add("show");
 
-    var ref = firebase.storage().ref().child("partners/" + PZ.uid + "/kyc/" + field + "_" + Date.now() + "_" + file.name);
+    var storagePath = "partners/" + PZ.uid + "/kyc/" + field + "_" + Date.now() + "_" + file.name.replace(/[^A-Za-z0-9._-]/g, "_");
+    var ref = firebase.storage().ref().child(storagePath);
     var task = ref.put(file);
     task.on("state_changed", function (snap) {
       var pct = Math.round((snap.bytesTransferred / snap.totalBytes) * 100);
@@ -889,14 +890,12 @@ function setupDocUpload(inputId, field, previewId) {
       console.error(err);
       showToast("⚠️ Upload failed");
     }, function () {
-      task.snapshot.ref.getDownloadURL().then(function (url) {
-        var update = {}; update[field] = url;
-        window._firebase.db.collection("partners").doc(PZ.uid).update(update).then(function () {
-          showToast("✅ Document uploaded");
-          var preview = qs("#" + previewId);
-          if (preview) { preview.style.display = "flex"; preview.innerHTML = "✅ " + file.name + " uploaded"; }
-          if (progressWrap) progressWrap.classList.remove("show");
-        });
+      var update = {}; update[field] = storagePath;
+      window._firebase.db.collection("partners").doc(PZ.uid).update(update).then(function () {
+        showToast("✅ Document uploaded");
+        var preview = qs("#" + previewId);
+        if (preview) { preview.style.display = "flex"; preview.innerHTML = "✅ " + file.name + " uploaded"; }
+        if (progressWrap) progressWrap.classList.remove("show");
       });
     });
   });
@@ -1226,9 +1225,10 @@ function saveVehicle(e) {
     var vehicleId = id || (ref && ref.id);
     var rcFile = qs("#vehicleRcUpload").files[0];
     if (rcFile && vehicleId) {
-      var storageRef = firebase.storage().ref().child("partners/" + PZ.uid + "/vehicles/" + vehicleId + "/rc_" + Date.now() + "_" + rcFile.name);
-      return storageRef.put(rcFile).then(function () { return storageRef.getDownloadURL(); })
-        .then(function (url) { return col.doc(vehicleId).update({ rcUrl: url }); });
+      var rcPath = "partners/" + PZ.uid + "/vehicles/" + vehicleId + "/rc_" + Date.now() + "_" + rcFile.name.replace(/[^A-Za-z0-9._-]/g, "_");
+      var storageRef = firebase.storage().ref().child(rcPath);
+      return storageRef.put(rcFile)
+        .then(function () { return col.doc(vehicleId).update({ rcUrl: rcPath }); });
     }
   }).then(function () {
     setBtnLoading(btn, false);
@@ -1259,7 +1259,7 @@ function initSupportPage() {
       '<div class="support-quick-grid">' +
         '<a href="https://wa.me/919945095453" target="_blank" rel="noopener" class="support-quick-card"><div class="support-quick-icon">💬</div><div class="support-quick-label">WhatsApp</div></a>' +
         '<a href="tel:+919945095453" class="support-quick-card"><div class="support-quick-icon">📞</div><div class="support-quick-label">Call Us</div></a>' +
-        '<a href="mailto:moveeasyblr@gmail.com" class="support-quick-card"><div class="support-quick-icon">✉️</div><div class="support-quick-label">Email</div></a>' +
+        '<a href="mailto:support@packzenblr.in" class="support-quick-card"><div class="support-quick-icon">✉️</div><div class="support-quick-label">Email</div></a>' +
         '<a href="#supportForm" class="support-quick-card"><div class="support-quick-icon">📝</div><div class="support-quick-label">Raise Ticket</div></a>' +
       '</div>' +
       '<div class="pform-card">' +

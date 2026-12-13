@@ -335,6 +335,24 @@
     }
   }
 
+  /**
+   * Attach Firebase App Check token header when App Check is activated on the page.
+   * Safe no-op while App Check site key is unconfigured (monitoring mode).
+   */
+  async function attachAppCheckHeader(headers) {
+    var out = headers || {};
+    try {
+      if (typeof window !== "undefined" && window.firebase && typeof window.firebase.appCheck === "function") {
+        var cfg = getFirebaseConfig();
+        if (cfg && cfg.appCheckRecaptchaV3SiteKey) {
+          var res = await window.firebase.appCheck().getToken(false);
+          if (res && res.token) out["X-Firebase-AppCheck"] = res.token;
+        }
+      }
+    } catch (_) {}
+    return out;
+  }
+
   return {
     getEnvironment: getEnvironment,
     getFunctionsBaseUrl: getFunctionsBaseUrl,
@@ -345,6 +363,7 @@
     getGoogleMapsKey: getGoogleMapsKey,
     getContactConfig: getContactConfig,
     getLegacyEnv: getLegacyEnv,
+    attachAppCheckHeader: attachAppCheckHeader,
     _configs: ENV_CONFIGS
   };
 });

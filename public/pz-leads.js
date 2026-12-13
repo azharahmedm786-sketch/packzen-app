@@ -135,9 +135,19 @@
       if (!fnUrl) { err.textContent = "Callback service is unavailable in this environment. Please call 9945095453."; return; }
       submit.disabled = true; submit.textContent = "Sending…";
       var payload = { name: form.name.value, phone: phone, service: form.service.value, area: form.area.value, date: form.date.value,
-        notes: form.notes.value, website: form.website.value, when: form.when.value, homeSize: form.homeSize.value, page: location.pathname, lang: (document.documentElement.lang || "en").slice(0, 2),
+        notes: form.notes.value, website: form.website.value, when: form.when.value, homeSize: form.homeSize.value, page: location.pathname, originalPageUrl: location.pathname, lang: (document.documentElement.lang || "en").slice(0, 2),
         attribution: window.pzAttribution() };
-      fetch(fnUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: payload }) })
+      (async function () {
+        var headers = { "Content-Type": "application/json" };
+        try {
+          var u = window._firebase && window._firebase.auth && window._firebase.auth.currentUser;
+          if (u) headers.Authorization = "Bearer " + await u.getIdToken();
+          if (window.PackZenEnv && typeof window.PackZenEnv.attachAppCheckHeader === "function") {
+            await window.PackZenEnv.attachAppCheckHeader(headers);
+          }
+        } catch (_) {}
+        return fetch(fnUrl, { method: "POST", headers: headers, body: JSON.stringify({ data: payload }) });
+      })()
         .then(function (r) { return r.json().catch(function () { return {}; }); })
         .then(function (j) {
           if (j && j.error) throw new Error(j.error.message || "Could not send.");

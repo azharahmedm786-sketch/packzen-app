@@ -703,7 +703,7 @@
 
         <div class="pz-sec-lbl">Job Photographs &amp; Documents (${(b.attachments || []).length})</div>
         <div id="ibAttachList" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px">
-          ${(b.attachments || []).map((a) => `<a href="${esc(a.url || "#")}" target="_blank" rel="noopener" class="pz-btn-sec" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px">📎 ${esc(a.name || "Attachment")}</a>`).join("") || `<span style="font-size:.82rem;color:var(--text-muted)">No photos or documents uploaded yet.</span>`}
+          ${(b.attachments || []).map((a) => `<button type="button" class="pz-btn-sec pz-open-att" data-path="${esc(a.storagePath || a.url || "")}" style="display:inline-flex;align-items:center;gap:6px">📎 ${esc(a.name || "Attachment")}</button>`).join("") || `<span style="font-size:.82rem;color:var(--text-muted)">No photos or documents uploaded yet.</span>`}
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:14px">
           <input type="file" id="ibPhotoFile" accept="image/*,application/pdf" style="font-size:.8rem;max-width:220px">
@@ -721,6 +721,19 @@
         </div>
       `;
 
+      document.querySelectorAll("#ibAttachList .pz-open-att").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const ref = btn.getAttribute("data-path");
+          if (!ref) return;
+          try {
+            if (window.PackZenStorage) await window.PackZenStorage.openPrivateDocument(ref);
+            else if (/^https?:\/\//i.test(ref)) window.open(ref, "_blank", "noopener,noreferrer");
+          } catch (err) {
+            notify("❌ " + (err.message || "Could not open attachment"));
+          }
+        });
+      });
+
       document.getElementById("ibDetEditBtn").onclick = () => openBookingModal(b);
       document.getElementById("ibDetPdfBtn").onclick = () => openQuotationPDF(b);
       document.getElementById("ibUploadAttachBtn").onclick = async () => {
@@ -729,25 +742,29 @@
         const labelEl = document.getElementById("ibPhotoLabel");
         const file = fileEl && fileEl.files && fileEl.files[0];
         let finalUrl = urlEl ? urlEl.value.trim() : "";
+        let storagePath = "";
         let finalName = (labelEl && labelEl.value.trim()) || (file ? file.name : "Document");
         let mimeType = file ? file.type : "link";
 
         try {
           if (file) {
-            const storageInst = (window._firebase && window._firebase.storage)
-              || (window.firebase && typeof window.firebase.storage === "function" ? window.firebase.storage() : null);
-            if (!storageInst || typeof storageInst.ref !== "function") {
-              throw new Error("Firebase Storage SDK unavailable — paste a secure URL instead.");
-            }
-            notify("⏳ Uploading file…");
             const safeName = Date.now() + "_" + file.name.replace(/[^A-Za-z0-9._-]/g, "_");
-            const ref = storageInst.ref().child("booking-docs/" + bookingId + "/" + safeName);
-            await ref.put(file);
-            finalUrl = await ref.getDownloadURL();
+            storagePath = "booking-docs/" + bookingId + "/" + safeName;
+            notify("⏳ Uploading file…");
+            if (window.PackZenStorage && typeof window.PackZenStorage.uploadPrivateFile === "function") {
+              await window.PackZenStorage.uploadPrivateFile(storagePath, file);
+            } else {
+              const storageInst = (window._firebase && window._firebase.storage)
+                || (window.firebase && typeof window.firebase.storage === "function" ? window.firebase.storage() : null);
+              if (!storageInst || typeof storageInst.ref !== "function") {
+                throw new Error("Firebase Storage SDK unavailable — paste a secure URL instead.");
+              }
+              await storageInst.ref().child(storagePath).put(file);
+            }
           }
-          if (!finalUrl) throw new Error("Choose a file or enter a document/photo URL.");
+          if (!finalUrl && !storagePath) throw new Error("Choose a file or enter a document/photo URL.");
           const nextAttachments = (Array.isArray(b.attachments) ? b.attachments : []).concat([{
-            name: finalName, url: finalUrl, mimeType, addedAtMs: Date.now()
+            name: finalName, url: finalUrl, storagePath, mimeType, addedAtMs: Date.now()
           }]);
           await callFn("adminEditInternalBooking", {
             bookingId, attachments: nextAttachments, editReason: "Added attachment: " + finalName

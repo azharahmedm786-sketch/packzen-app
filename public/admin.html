@@ -762,7 +762,8 @@ function buildShell(adminName) {
         <div class="table-hdr" style="flex-wrap:wrap;gap:8px">
           <div class="table-title">Leads</div>
           <div class="lead-filters" style="display:flex;gap:6px;flex-wrap:wrap">
-            <select id="leadStatusFilter" onchange="renderLeads()"><option value="open">Open (new · contacted · quoted)</option><option value="new">New</option><option value="contacted">Contacted</option><option value="quoted">Quoted</option><option value="booked">Booked</option><option value="lost">Lost</option><option value="all">All</option></select>
+            <select id="leadStatusFilter" onchange="renderLeads()"><option value="open">Open pipeline</option><option value="new">New</option><option value="incomplete">Incomplete Draft</option><option value="unverified_attempt">Unverified Attempt</option><option value="contacted">Contacted</option><option value="follow_up">Follow-up</option><option value="quotation_sent">Quotation Sent</option><option value="quoted">Quoted (legacy)</option><option value="negotiation">Negotiation</option><option value="converted">Converted</option><option value="booked">Booked</option><option value="rejected">Rejected</option><option value="not_reachable">Not Reachable</option><option value="closed">Closed</option><option value="lost">Lost</option><option value="all">All</option></select>
+            <select id="leadDivisionFilter" onchange="renderLeads()"><option value="all">All divisions</option><option value="logistics">Logistics</option><option value="home_services">Home Services</option><option value="digital">Digital</option></select>
             <select id="leadChannelFilter" onchange="renderLeads()"><option value="all">All sources</option></select>
             <input id="leadSearch" placeholder="Search name / phone / area" oninput="renderLeads()" style="min-width:200px">
           </div>
@@ -2476,8 +2477,23 @@ async function emailInvoice(docId) {
 <script>
 /* ── Leads pipeline (lead engine, Level-100 Phase 1) ── */
 let _leads = [], _leadsUnsub = null;
-const LEAD_STATUSES = ["new","contacted","quoted","booked","lost"];
-const LEAD_STATUS_LABEL = { new:"🆕 New", contacted:"📞 Contacted", quoted:"💬 Quoted", booked:"✅ Booked", lost:"✕ Lost" };
+const LEAD_STATUSES = ["new","incomplete","unverified_attempt","contacted","follow_up","quotation_sent","quoted","negotiation","converted","booked","rejected","not_reachable","closed","lost"];
+const LEAD_STATUS_LABEL = {
+  new:"🆕 New",
+  incomplete:"📝 Incomplete",
+  unverified_attempt:"⚠️ Unverified",
+  contacted:"📞 Contacted",
+  follow_up:"🔁 Follow-up",
+  quotation_sent:"💬 Quotation Sent",
+  quoted:"💬 Quoted",
+  negotiation:"🤝 Negotiation",
+  converted:"✅ Converted",
+  booked:"✅ Booked",
+  rejected:"⛔ Rejected",
+  not_reachable:"📵 Not Reachable",
+  closed:"✕ Closed",
+  lost:"✕ Lost"
+};
 function _lesc(s){ return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function _lago(ms){ if(!ms) return "-"; const m=Math.round((Date.now()-ms)/60000); if(m<60) return m+" min ago"; const h=Math.round(m/60); if(h<48) return h+" h ago"; return new Date(ms).toLocaleDateString("en-IN",{day:"numeric",month:"short"}); }
 function loadLeads(){
@@ -2493,13 +2509,16 @@ function loadLeads(){
   }, err=>{ document.getElementById("leadsTable").innerHTML='<tr class="empty-row"><td colspan="8">Could not load leads: '+_lesc(err.message)+'</td></tr>'; });
 }
 function renderLeads(){
-  const st = document.getElementById("leadStatusFilter").value, ch = document.getElementById("leadChannelFilter").value;
+  const st = document.getElementById("leadStatusFilter").value, dv = document.getElementById("leadDivisionFilter")?.value || "all", ch = document.getElementById("leadChannelFilter").value;
   const q = (document.getElementById("leadSearch").value||"").toLowerCase().trim();
   const rows = _leads.filter(l=>{
-    if (st==="open" && !["new","contacted","quoted"].includes(l.status)) return false;
-    if (!["open","all"].includes(st) && l.status!==st) return false;
+    const lst = l.leadStatus || l.status || "new";
+    if (st==="open" && ["booked","converted","lost","closed","rejected"].includes(lst)) return false;
+    if (!["open","all"].includes(st) && lst!==st && l.status!==st) return false;
+    const lDiv = l.division || ((l.service==="digital"||l.source==="digital-form")?"digital":(["ac","appliance-repair","home_services"].includes(l.division||l.service)?"home_services":"logistics"));
+    if (dv!=="all" && lDiv!==dv) return false;
     if (ch!=="all" && (l.channel||l.source||"direct")!==ch) return false;
-    if (q && !((l.name||"")+" "+(l.phone||"")+" "+(l.area||"")).toLowerCase().includes(q)) return false;
+    if (q && !((l.name||"")+" "+(l.phone||"")+" "+(l.area||"")+" "+(l.serviceLabel||l.service||"")).toLowerCase().includes(q)) return false;
     return true;
   });
   const newCount = _leads.filter(l=>l.status==="new").length;
@@ -2508,42 +2527,48 @@ function renderLeads(){
   tb.innerHTML = rows.length ? rows.map(l=>{
     const late = l.status==="new" && (Date.now()-(l.createdAtMs||0)) > 10*60000;
     const wa = "https://wa.me/91"+_lesc(l.phone)+"?text="+encodeURIComponent("Hi "+(l.name||"")+", this is PackZen about your "+(l.serviceLabel||"request")+".");
+    const verTag = l.phoneVerified ? '<span style="display:inline-block;font-size:10px;font-weight:700;background:#dcfce7;color:#15803d;padding:1px 6px;border-radius:999px;margin-left:4px;">OTP ✓</span>' : '';
+    const mktTag = l.marketingConsent ? '<br><small style="color:#15803d;">Opted in</small>' : '';
+    const curLst = l.leadStatus || l.status || "new";
     return '<tr'+(late?' style="background:#FFF7E6"':'')+'>'+
       '<td title="'+_lesc(new Date(l.createdAtMs||0).toLocaleString("en-IN"))+'">'+_lago(l.createdAtMs)+(late?' <b style="color:#B45309">late</b>':'')+'</td>'+
-      '<td><b>'+_lesc(l.name)+'</b><br><a href="tel:'+_lesc(l.phone)+'">'+_lesc(l.phone)+'</a></td>'+
-      '<td>'+_lesc(l.serviceLabel||l.service||"-")+'</td>'+
+      '<td><b>'+_lesc(l.name)+'</b>'+verTag+'<br><a href="tel:'+_lesc(l.phone)+'">'+_lesc(l.phone)+'</a>'+mktTag+'</td>'+
+      '<td>'+_lesc(l.serviceLabel||l.service||"-")+(l.division?'<br><small>'+_lesc(l.division)+'</small>':'')+'</td>'+
       '<td>'+_lesc(l.area||"-")+(l.inServiceArea===false?' <span style="color:#B42318">(outside area)</span>':'')+'<br><small>'+_lesc(l.date||"")+'</small></td>'+
       '<td>'+_lesc(l.channel||l.source||"direct")+'</td>'+
-      '<td><select onchange="setLeadStatus(\''+l.id+'\',this.value)">'+LEAD_STATUSES.map(s=>'<option value="'+s+'"'+(s===l.status?' selected':'')+'>'+LEAD_STATUS_LABEL[s]+'</option>').join("")+'</select>'+(l.bookingRef?'<br><small>'+_lesc(l.bookingRef)+'</small>':'')+'</td>'+
-      '<td style="max-width:240px;white-space:pre-wrap"><small>'+_lesc(l.notes||"")+'</small></td>'+
+      '<td><select onchange="setLeadStatus(\''+l.id+'\',this.value)">'+LEAD_STATUSES.map(s=>'<option value="'+s+'"'+(s===curLst?' selected':'')+'>'+(LEAD_STATUS_LABEL[s]||s)+'</option>').join("")+'</select>'+(l.bookingRef?'<br><small>'+_lesc(l.bookingRef)+'</small>':'')+'</td>'+
+      '<td style="max-width:240px;white-space:pre-wrap"><small>'+_lesc(l.notes||l.message||"")+'</small></td>'+
       '<td style="white-space:nowrap"><a class="btn-primary-sm" href="tel:'+_lesc(l.phone)+'" onclick="setLeadStatus(\''+l.id+'\',\'contacted\',true)">Call</a> '+
         '<a class="btn-primary-sm" target="_blank" rel="noopener" href="'+wa+'">WhatsApp</a> '+
         '<button class="btn-primary-sm" onclick="addLeadNote(\''+l.id+'\')">Note</button> ' +
-        (l.status!=="booked" ? '<button class="btn-primary-sm" style="background:#0E6B3E" onclick="convertLeadToBooking(\''+l.id+'\')">Convert → Booking</button>' : '') + '</td></tr>';
+        (!["booked","converted"].includes(curLst) ? '<button class="btn-primary-sm" style="background:#0E6B3E" onclick="convertLeadToBooking(\''+l.id+'\')">Convert → Booking</button>' : '') + '</td></tr>';
   }).join("") : '<tr class="empty-row"><td colspan="8">No leads here yet.</td></tr>';
   renderLeadKpis();
 }
 function renderLeadKpis(){
   const since = Date.now()-30*86400e3, recent = _leads.filter(l=>(l.createdAtMs||0)>=since);
-  const booked = recent.filter(l=>l.status==="booked");
+  const booked = recent.filter(l=>["booked","converted"].includes(l.leadStatus||l.status));
   const conv = recent.length ? Math.round(booked.length*100/recent.length) : 0;
   const value = booked.reduce((s,l)=>s+(Number(l.bookedValue)||0),0);
-  const open = _leads.filter(l=>["new","contacted","quoted"].includes(l.status)).length;
+  const open = _leads.filter(l=>!["booked","converted","lost","closed","rejected"].includes(l.leadStatus||l.status||"new")).length;
   const late = _leads.filter(l=>l.status==="new" && Date.now()-(l.createdAtMs||0)>10*60000).length;
   document.getElementById("leadKpis").innerHTML = [["Leads (30 days)",recent.length],["Open now",open],["Waiting > 10 min",late],["Booked (30 days)",booked.length],["Conversion",conv+"%"],["Booked value","₹"+value.toLocaleString("en-IN")]]
     .map(k=>'<div class="lead-kpi"><div class="lead-kpi-v">'+k[1]+'</div><div class="lead-kpi-l">'+k[0]+'</div></div>').join("");
   const by = {};
-  recent.forEach(l=>{ const c=l.channel||l.source||"direct"; by[c]=by[c]||{n:0,b:0,v:0}; by[c].n++; if(l.status==="booked"){ by[c].b++; by[c].v+=Number(l.bookedValue)||0; } });
+  recent.forEach(l=>{ const c=l.channel||l.source||"direct"; by[c]=by[c]||{n:0,b:0,v:0}; by[c].n++; if(["booked","converted"].includes(l.leadStatus||l.status)){ by[c].b++; by[c].v+=Number(l.bookedValue)||0; } });
   document.getElementById("leadSourceTable").innerHTML = Object.keys(by).sort((a,b)=>by[b].n-by[a].n).map(c=>'<tr><td>'+_lesc(c)+'</td><td>'+by[c].n+'</td><td>'+by[c].b+'</td><td>'+Math.round(by[c].b*100/by[c].n)+'%</td><td>₹'+by[c].v.toLocaleString("en-IN")+'</td></tr>').join("") || '<tr class="empty-row"><td colspan="5">No leads in the last 30 days.</td></tr>';
 }
 function setLeadStatus(id, status, onlyIfNew){
   const l = _leads.find(x=>x.id===id); if (!l) return;
   if (onlyIfNew && l.status!=="new") return;
   let extra = {};
-  if (status==="lost"){ const why = prompt("Why was this lead lost? (price, date, no answer, went elsewhere…)",""); if (why===null){ renderLeads(); return; } extra.lostReason = why.slice(0,200); }
-  requireAdmin(()=>window._firebase.db.collection("leads").doc(id).update(Object.assign({ status, updatedAtMs: Date.now(),
-    history: firebase.firestore.FieldValue.arrayUnion({ at: Date.now(), status, by: (window._firebase.auth.currentUser||{}).email||"admin" }) }, extra))
-    .then(()=>toast("Lead → "+(LEAD_STATUS_LABEL[status]||status))).catch(e=>toast("❌ "+e.message)));
+  if (["lost","closed","rejected"].includes(status)){ const why = prompt("Reason ("+status+")?",""); if (why===null){ renderLeads(); return; } extra.lostReason = why.slice(0,200); }
+  requireAdmin(()=>window._firebase.functions.httpsCallable("adminUpdateLead")(Object.assign({ leadId: id, status, leadStatus: status }, extra))
+    .then(()=>toast("Lead → "+(LEAD_STATUS_LABEL[status]||status)))
+    .catch(()=>window._firebase.db.collection("leads").doc(id).update(Object.assign({ status, leadStatus: status, updatedAtMs: Date.now(),
+      history: firebase.firestore.FieldValue.arrayUnion({ at: Date.now(), status, by: (window._firebase.auth.currentUser||{}).email||"admin" }) }, extra))
+      .then(()=>toast("Lead → "+(LEAD_STATUS_LABEL[status]||status)))
+      .catch(e=>toast("❌ "+e.message))));
 }
 function convertLeadToBooking(id){
   const l = _leads.find(x=>x.id===id); if (!l) return;
@@ -2715,7 +2740,7 @@ function renderPartners(){
   const f = document.getElementById("partnerFilter").value;
   const tr = (document.getElementById("partnerTrack")||{}).value || "all";
   const list = _partners.filter(p => (f === "all" || (p.verificationStatus||"pending") === f) && (tr === "all" || (p.partnerCategory||"movers") === tr));
-  const docLink = (u, l) => u ? '<a href="'+_pesc(u)+'" target="_blank" rel="noopener" class="btn-export" style="padding:4px 10px">'+l+'</a>' : '<span style="color:#B42318;font-size:.8rem">no '+l+'</span>';
+  const docLink = (u, l) => u ? '<button type="button" class="btn-export pz-open-kyc" data-path="'+_pesc(u)+'" style="padding:4px 10px">'+l+'</button>' : '<span style="color:#B42318;font-size:.8rem">no '+l+'</span>';
   document.getElementById("partnersList").innerHTML = list.length ? list.map(p => {
     const d = p.documents || {}, st = p.verificationStatus || "pending";
     const when = p.createdAt && p.createdAt.toDate ? p.createdAt.toDate().toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"}) : "";
@@ -2729,6 +2754,16 @@ function renderPartners(){
       '<div class="ops-actions">'+(st!=="approved"?'<button class="btn-primary-sm" onclick="reviewPartner(\''+p.id+'\',\'approve\')">Approve</button>':'')+
         (st!=="rejected"?'<button class="btn-export" onclick="reviewPartner(\''+p.id+'\',\'reject\')">Reject</button>':'')+'</div></div>';
   }).join("") : '<div class="empty-td">No applications here.</div>';
+  document.querySelectorAll('#partnersList .pz-open-kyc').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const p = btn.getAttribute('data-path');
+      if (!p) return;
+      try {
+        if (window.PackZenStorage) await window.PackZenStorage.openPrivateDocument(p);
+        else if (/^https?:\/\//i.test(p)) window.open(p, '_blank', 'noopener,noreferrer');
+      } catch (e) { toast('❌ ' + (e.message || 'Could not open KYC document')); }
+    });
+  });
 }
 function reviewPartner(uid, decision){
   const p = _partners.find(x => x.id === uid); if (!p) return;
@@ -2875,6 +2910,7 @@ function resolveSupport(coll, id) {
   setInterval(add, 1000); add();
 })();
 </script>
+  <script src="pz-storage.js?v=1"></script>
   <script src="admin-bills.js?v=2"></script>
   <script src="admin-services.js"></script>
   <script src="admin-pricing.js?v=1"></script>

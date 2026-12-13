@@ -1354,7 +1354,13 @@ const salesErr = (e) => {
 };
 exports.createSentQuote = functions.region("asia-south1").runWith({ secrets: [GOOGLE_MAPS_KEY] }).https.onCall(async (data, context) => {
   try {
-    return await sales.createSentQuote(data, context, Object.assign(staffDeps(), { now: () => Date.now(), serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+    return await sales.createSentQuote(data, context, Object.assign(staffDeps(), {
+      isAdmin: async (ctx) => {
+        if (!(ctx && ctx.auth)) return false;
+        const r = await staffRole(ctx);
+        return ["admin", "manager", "advisor"].includes(r);
+      },
+      now: () => Date.now(), serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
       price: (qi, pickup, drop, date) => calculateServerQuote(qi, pickup, drop, { date }) }));
   } catch (e) { throw salesErr(e); }
 });
@@ -2024,6 +2030,34 @@ exports.adminManageRoles = functions.region("asia-south1").https.onCall(async (d
     throw new functions.https.HttpsError("internal", "Role management operation failed.");
   }
 });
+
+// Central Customer Identity, Profile, Incomplete Enquiries & Lead Staff Updates
+const customerAccount = require("./customer-account");
+function customerAccountCallable(handler) {
+  return functions.region("asia-south1").https.onCall(async (data, context) => {
+    try {
+      return await handler(data, context, {
+        admin,
+        db: admin.firestore(),
+        auth: admin.auth(),
+        now: () => Date.now(),
+        serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+        syncClaims: (uid) => authRbac.syncUserClaims(admin, uid),
+      });
+    } catch (err) {
+      if (err instanceof customerAccount.CustomerAccountError) {
+        throw new functions.https.HttpsError(err.code, err.publicMessage);
+      }
+      functions.logger.error("customer_account_error", { message: String(err && err.message).slice(0, 120) });
+      throw new functions.https.HttpsError("internal", "Account operation failed. Please try again.");
+    }
+  });
+}
+exports.syncCustomerProfile = customerAccountCallable(customerAccount.handleSyncCustomerProfile);
+exports.saveIncompleteEnquiry = customerAccountCallable(customerAccount.handleSaveIncompleteEnquiry);
+exports.getCustomerEnquiries = customerAccountCallable(customerAccount.handleGetCustomerEnquiries);
+exports.adminUpdateLead = customerAccountCallable(customerAccount.handleAdminUpdateLead);
+exports.validateReferralCode = customerAccountCallable(customerAccount.handleValidateReferralCode);
 
 // Idempotency helpers export for testing & validation
 exports._idempotency = {

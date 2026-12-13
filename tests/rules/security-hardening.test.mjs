@@ -26,15 +26,28 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   await setDoc(doc(db, "driverProfiles/drv_susp"), { status: "suspended" });
   await setDoc(doc(db, "partners/ptr1"), { verificationStatus: "approved", partnerStatus: "active", active: true });
   await setDoc(doc(db, "partners/ptr_susp"), { verificationStatus: "approved", partnerStatus: "suspended", active: true });
+  await setDoc(doc(db, "partners/ptr_revoked"), { verificationStatus: "approved", partnerStatus: "active", active: true, partnerAccessRevoked: true });
+  await setDoc(doc(db, "users/drv_old_ptr"), { role: "driver", email: "azhar.ahamed7866@gmail.com" });
+  await setDoc(doc(db, "partners/drv_old_ptr"), { verificationStatus: "approved", partnerStatus: "active", active: true, email: "azhar.ahamed7866@gmail.com" });
+  await setDoc(doc(db, "users/mgr1"), { role: "manager", email: "mgr@packzenblr.in" });
 
   await setDoc(doc(db, "settings/billing"), { prefix: "PKZ", taxRate: 18 });
+  await setDoc(doc(db, "settings/leadFinder"), { feeds: ["https://www.reddit.com/r/bangalore/search.rss?q=movers"], updatedAtMs: 1760000000000 });
+  await setDoc(doc(db, "settings/pricing"), { minimumFare: 2150 });
   await setDoc(doc(db, "system_config/pricing"), { minimumFare: 2150 });
   await setDoc(doc(db, "securityAuditLogs/log1"), { action: "role_changed", actorUid: "owner1", at: 1760000000000 });
   await setDoc(doc(db, "invoices/inv1"), { customerUid: "cust1", total: 5000 });
+  await setDoc(doc(db, "leads/lead_cust1"), { uid: "cust1", name: "C1", service: "move", status: "new" });
+  await setDoc(doc(db, "leads/lead_cust2"), { uid: "cust2", name: "C2", service: "ac", status: "new" });
+  await setDoc(doc(db, "leads/lead_cust_susp"), { uid: "cust_susp", name: "CS", service: "move", status: "new" });
   await setDoc(doc(db, "reviews/rev_pending"), { uid: "cust1", status: "pending", rating: 5, text: "Nice", name: "C1" });
   await setDoc(doc(db, "reviews/rev_approved"), { uid: "cust1", status: "approved", rating: 5, text: "Great", name: "C1" });
   await setDoc(doc(db, "bookings/bk_cust1"), { customerUid: "cust1", driverUid: "drv_susp", assignedPartnerId: "ptr_susp", status: "delivered", total: 5000 });
   await setDoc(doc(db, "bookings/bk_adv"), { customerUid: "cust1", status: "confirmed", total: 3000 });
+  await setDoc(doc(db, "bookings/bk_ptr1"), { customerUid: "cust1", assignedPartnerId: "ptr1", status: "confirmed", total: 3000 });
+  await setDoc(doc(db, "bookings/bk_drv_old_ptr"), { customerUid: "cust1", assignedPartnerId: "drv_old_ptr", status: "confirmed", total: 3000 });
+  await setDoc(doc(db, "bookings/bk_ptr_revoked"), { customerUid: "cust1", assignedPartnerId: "ptr_revoked", status: "confirmed", total: 3000 });
+  await setDoc(doc(db, "dispatch_offers/do_drv_old_ptr"), { bookingId: "bk_drv_old_ptr", partnerId: "drv_old_ptr", status: "offered" });
   await setDoc(doc(db, "parcelTracking/drv1_job1"), { driverUid: "drv1", customerUid: "cust1", lat: 12.97, lng: 77.59 });
   await setDoc(doc(db, "broadcasts/b1"), { title: "Crew Alert", message: "Peak hour" });
 });
@@ -45,12 +58,16 @@ const superAdmin = fsCtx("owner1", { email: "azharahmedm786@gmail.com", email_ve
 const subAdmin = fsCtx("subadmin1", { email: "subadmin@packzenblr.in", email_verified: true, role: "admin" });
 const rogueAdmin = fsCtx("rogue_admin", { email: "rogue@example.com", email_verified: true });
 const adv = fsCtx("adv1", { email: "adv@packzenblr.in", email_verified: true, role: "advisor" });
+const mgr = fsCtx("mgr1", { email: "mgr@packzenblr.in", email_verified: true, role: "manager" });
 const advSusp = fsCtx("adv_susp", { email: "advs@packzenblr.in", email_verified: true, role: "advisor" });
 const cust1 = fsCtx("cust1", { email: "c1@example.com", email_verified: true });
 const custSusp = fsCtx("cust_susp", { email: "cs@example.com", email_verified: true });
 const drv1 = fsCtx("drv1", { email: "d1@example.com", email_verified: true, role: "driver" });
 const drvSusp = fsCtx("drv_susp", { email: "ds@example.com", email_verified: true, role: "driver" });
+const drvOldPtr = fsCtx("drv_old_ptr", { email: "azhar.ahamed7866@gmail.com", email_verified: true, role: "driver" });
+const ptr1 = fsCtx("ptr1", { email: "p1@example.com", email_verified: true });
 const ptrSusp = fsCtx("ptr_susp", { email: "ps@example.com", email_verified: true });
+const ptrRevoked = fsCtx("ptr_revoked", { email: "pr@example.com", email_verified: true });
 
 let passed = 0;
 let failed = 0;
@@ -163,6 +180,66 @@ await check("SH-25", "Public loadReviewsPublic filtered query (status=='approved
   try { await getDocs(collection(anon, "reviews")); } catch (_) { blocked = true; }
   if (!blocked) throw new Error("Unfiltered public reviews list must be denied");
 });
+
+// 6. Driver-vs-Partner isolation (isApprovedPartner())
+await check("SH-26", "User with claim role='driver' and old active partners doc DENIED partner booking read", false, () =>
+  getDoc(doc(drvOldPtr, "bookings/bk_drv_old_ptr"))
+);
+await check("SH-27", "User with claim role='driver' and old active partners doc DENIED partner dispatch_offer read", false, () =>
+  getDoc(doc(drvOldPtr, "dispatch_offers/do_drv_old_ptr"))
+);
+await check("SH-28", "Partner with partnerAccessRevoked=true DENIED partner booking read", false, () =>
+  getDoc(doc(ptrRevoked, "bookings/bk_ptr_revoked"))
+);
+await check("SH-29", "Active approved partner (non-driver) CAN read assigned partner booking", true, () =>
+  getDoc(doc(ptr1, "bookings/bk_ptr1"))
+);
+
+// 7. Leads customer own-read & write isolation
+await check("SH-30", "Active customer CAN read and query own lead docs", true, async () => {
+  await getDoc(doc(cust1, "leads/lead_cust1"));
+  const snap = await getDocs(query(collection(cust1, "leads"), where("uid", "==", "cust1")));
+  if (snap.empty) throw new Error("Expected own lead doc");
+});
+await check("SH-31", "Active customer DENIED reading another customer's lead doc or listing all leads", false, async () => {
+  let otherBlocked = false;
+  try { await getDoc(doc(cust1, "leads/lead_cust2")); } catch (_) { otherBlocked = true; }
+  if (!otherBlocked) throw new Error("Cross-customer lead read must be denied");
+  await getDocs(collection(cust1, "leads"));
+});
+await check("SH-32", "Active customer DENIED creating, updating, or deleting leads directly", false, async () => {
+  let createBlocked = false, updateBlocked = false;
+  try { await addDoc(collection(cust1, "leads"), { uid: "cust1", name: "Fake", service: "move" }); } catch (_) { createBlocked = true; }
+  try { await updateDoc(doc(cust1, "leads/lead_cust1"), { status: "converted" }); } catch (_) { updateBlocked = true; }
+  if (!createBlocked || !updateBlocked) throw new Error("Customer lead create/update must be denied");
+  await deleteDoc(doc(cust1, "leads/lead_cust1"));
+});
+await check("SH-33", "Suspended customer DENIED reading own lead doc", false, () =>
+  getDoc(doc(custSusp, "leads/lead_cust_susp"))
+);
+
+// 8. Advisor/Manager scoped settings/leadFinder access vs admin-only settings/pricing/config
+await check("SH-34", "Advisor and manager CAN read and update settings/leadFinder feeds cleanly", true, async () => {
+  await getDoc(doc(adv, "settings/leadFinder"));
+  await setDoc(doc(mgr, "settings/leadFinder"), { feeds: ["https://www.reddit.com/r/bangalore/new/.rss"], updatedAtMs: 1760000001000 }, { merge: true });
+});
+await check("SH-35", "Advisor DENIED writing unexpected fields to settings/leadFinder or deleting it", false, async () => {
+  let extraBlocked = false;
+  try { await setDoc(doc(adv, "settings/leadFinder"), { adminSecret: "x" }, { merge: true }); } catch (_) { extraBlocked = true; }
+  if (!extraBlocked) throw new Error("Disallowed field write on settings/leadFinder must fail");
+  await deleteDoc(doc(adv, "settings/leadFinder"));
+});
+await check("SH-36", "Advisor and manager DENIED reading/writing admin-only settings (billing, pricing) and writing system_config", false, async () => {
+  let billingBlocked = false, pricingReadBlocked = false, sysWriteBlocked = false;
+  try { await getDoc(doc(adv, "settings/billing")); } catch (_) { billingBlocked = true; }
+  try { await getDoc(doc(mgr, "settings/pricing")); } catch (_) { pricingReadBlocked = true; }
+  try { await updateDoc(doc(mgr, "system_config/pricing"), { minimumFare: 1 }); } catch (_) { sysWriteBlocked = true; }
+  if (!billingBlocked || !pricingReadBlocked || !sysWriteBlocked) throw new Error("Admin settings/config access must be denied for advisor/manager");
+  await setDoc(doc(adv, "settings/pricing"), { minimumFare: 1 });
+});
+await check("SH-37", "Customer DENIED reading or writing settings/leadFinder", false, () =>
+  getDoc(doc(cust1, "settings/leadFinder"))
+);
 
 await env.cleanup();
 console.log(`\nSecurity hardening Firestore tests: ${passed} passed, ${failed} failed.`);
