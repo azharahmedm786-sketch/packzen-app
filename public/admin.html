@@ -359,9 +359,20 @@ document.addEventListener("DOMContentLoaded", () => {
   waitFB(() => {
     const { auth, db } = window._firebase;
     auth.onAuthStateChanged(async (user) => {
-      if (!user) return; // Not logged in — show login form
-      if (!user.emailVerified) return; // Unverified emails denied
+      if (!user || !user.emailVerified) {
+        const shell = document.getElementById("adminShell");
+        if (shell) { shell.classList.remove("active"); shell.innerHTML = ""; }
+        const login = document.getElementById("adminLogin");
+        if (login) login.style.display = "flex";
+        adminUser = null;
+        if (window.pzEco && typeof window.pzEco.reset === "function") window.pzEco.reset();
+        return;
+      }
       try {
+        if (window.PackZenAuth) {
+          const s = await window.PackZenAuth.resolveSession({ forceRefresh: true });
+          if (s && s.suspended) { await auth.signOut(); return; }
+        }
         // Direct authorization probe: settings/scenario is admin-only in firestore.rules
         await db.collection("settings").doc("scenario").get();
         adminUser = user;
@@ -369,7 +380,11 @@ document.addEventListener("DOMContentLoaded", () => {
         const data = snap && snap.exists ? snap.data() : {};
         showShell(data.name || user.displayName || "Admin");
       } catch (e) {
-        // Not authorized by Firestore rules — do not show shell
+        adminUser = null;
+        const shell = document.getElementById("adminShell");
+        if (shell) { shell.classList.remove("active"); shell.innerHTML = ""; }
+        const login = document.getElementById("adminLogin");
+        if (login) login.style.display = "flex";
       }
     });
   });
@@ -459,6 +474,7 @@ function adminLogin() {
 function adminSignOut() {
   if (sessionInterval) clearInterval(sessionInterval);
   try { sessionStorage.removeItem(SESSION_KEY); } catch(e) {}
+  if (window.pzEco && typeof window.pzEco.reset === "function") window.pzEco.reset();
   waitFB(() => window._firebase.auth.signOut().then(() => {
     // ✅ FIX: Clear the shell HTML on sign out — no admin UI left in DOM
     const shell = document.getElementById("adminShell");

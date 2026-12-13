@@ -893,9 +893,21 @@ function waitFB(cb, n = 0) {
 document.addEventListener("DOMContentLoaded", () => {
   waitFB(() => {
     auth.onAuthStateChanged(async user => {
-      if (!user) return;
+      if (!user) {
+        advisorUser = null;
+        const shell = document.getElementById("shell");
+        if (shell) shell.innerHTML = "";
+        const lw = document.getElementById("loginWrap");
+        if (lw) lw.style.display = "flex";
+        return;
+      }
       const ok = await isAdvisor(user);
       if (ok) { advisorUser = user; buildShell(); }
+      else {
+        advisorUser = null;
+        const shell = document.getElementById("shell");
+        if (shell) shell.innerHTML = "";
+      }
     });
   });
 });
@@ -940,11 +952,21 @@ async function doLogin() {
 }
 
 async function isAdvisor(user) {
-  if (ADMIN_EMAILS.includes((user.email || "").toLowerCase())) return true;
+  if (!user) return false;
+  if (window.PackZenAuth) {
+    try {
+      const s = await window.PackZenAuth.resolveSession({ forceRefresh: true });
+      return !!(s && !s.suspended && s.isAdvisor);
+    } catch (_) {}
+  }
+  if (user.emailVerified === true && ADMIN_EMAILS.includes((user.email || "").toLowerCase())) return true;
   try {
     const doc = await db.collection("users").doc(user.uid).get();
-    const role = doc.exists ? (doc.data() || {}).role : null;
-    return ADVISOR_ROLES.includes(role);
+    const u = doc.exists ? (doc.data() || {}) : {};
+    if (u.disabled === true || u.role === "staff_disabled" || ["suspended", "revoked", "disabled", "inactive"].includes(String(u.accountStatus || "").toLowerCase())) {
+      return false;
+    }
+    return ADVISOR_ROLES.includes(u.role);
   } catch (e) { return false; }
 }
 

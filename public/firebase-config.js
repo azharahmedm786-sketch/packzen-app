@@ -84,13 +84,96 @@
       console.warn("⚠️ App Check initialization skipped or failed:", err);
     }
 
+    var appRef = firebase.apps.length ? firebase.app() : null;
     var auth = firebase.auth ? firebase.auth() : null;
     var db = firebase.firestore ? firebase.firestore() : null;
     var storage = firebase.storage ? firebase.storage() : null;
-    var functionsRef = firebase.functions ? firebase.app().functions("asia-south1") : null;
+    var functionsRef = firebase.functions && appRef ? appRef.functions("asia-south1") : null;
 
-    // Make Firebase globally accessible
-    window._firebase = { auth: auth, db: db, storage: storage, functions: functionsRef };
+    // Make Firebase globally accessible (including app reference for legacy portal callers)
+    window._firebase = { app: appRef, auth: auth, db: db, storage: storage, functions: functionsRef };
+
+    // Centralized Frontend RBAC & Account-Status Helper
+    // Note: Frontend checks only control UI visibility; backend rules & functions are authoritative.
+    var OWNER_EMAILS = [
+      "azharahmedm786@gmail.com",
+      "azharahmednaz@gmail.com",
+      "moveeasyblr@gmail.com"
+    ];
+    window.PackZenAuth = {
+      OWNER_EMAILS: OWNER_EMAILS.slice(),
+      async resolveSession(opts) {
+        var forceRefresh = !!(opts && opts.forceRefresh);
+        if (!auth || !auth.currentUser) {
+          return { authenticated: false, uid: null, role: "public", suspended: false, isSuperAdmin: false, isAdmin: false, isAdvisor: false, isDriver: false, isPartner: false };
+        }
+        var u = auth.currentUser;
+        var claims = {};
+        try {
+          var tokenRes = await u.getIdTokenResult(forceRefresh);
+          claims = (tokenRes && tokenRes.claims) || {};
+        } catch (err) {
+          if (err && (err.code === "auth/user-disabled" || err.code === "auth/user-token-expired")) {
+            return { authenticated: true, uid: u.uid, role: "suspended", suspended: true, isSuperAdmin: false, isAdmin: false, isAdvisor: false, isDriver: false, isPartner: false, emailVerified: !!u.emailVerified, claims: {} };
+          }
+        }
+        var uData = null;
+        if (db) {
+          try {
+            var snap = await db.collection("users").doc(u.uid).get();
+            uData = snap && snap.exists ? (snap.data() || {}) : null;
+          } catch (_) {}
+        }
+        var email = String(u.email || "").trim().toLowerCase();
+        var emailVerified = u.emailVerified === true;
+        var claimRole = typeof claims.role === "string" ? claims.role : "";
+        var docRole = uData ? (uData.role || null) : null;
+        var suspended =
+          claims.suspended === true ||
+          ["suspended", "revoked", "disabled", "inactive"].includes(String(claims.accountStatus || "").toLowerCase()) ||
+          !!(uData && (uData.disabled === true || docRole === "staff_disabled" ||
+            ["suspended", "revoked", "disabled", "inactive"].includes(String(uData.accountStatus || "").toLowerCase())));
+        var isOwner = emailVerified && OWNER_EMAILS.includes(email);
+        var isSuperAdmin = !suspended && emailVerified && (claimRole === "super_admin" || (!claimRole && isOwner));
+        var isAdmin = !suspended && (isSuperAdmin || (emailVerified && claimRole === "admin"));
+        var isAdvisor = !suspended && (isAdmin || ["advisor", "manager"].includes(claimRole) || (!claimRole && ["advisor", "manager"].includes(docRole)));
+        var isDriver = !suspended && (claimRole === "driver" || (!claimRole && docRole === "driver"));
+        var role = suspended ? "suspended"
+          : (isSuperAdmin ? "super_admin"
+          : (isAdmin ? "admin"
+          : (isAdvisor ? (docRole || claimRole || "advisor")
+          : (isDriver ? "driver" : (claimRole || docRole || "customer")))));
+        return {
+          authenticated: true,
+          uid: u.uid,
+          user: u,
+          email: email,
+          emailVerified: emailVerified,
+          role: role,
+          claims: claims,
+          userData: uData,
+          suspended: suspended,
+          isSuperAdmin: isSuperAdmin,
+          isAdmin: isAdmin,
+          isAdvisor: isAdvisor,
+          isDriver: isDriver
+        };
+      },
+      async checkAndSyncClaims() {
+        if (!auth || !auth.currentUser || !functionsRef) return null;
+        try {
+          var res = await functionsRef.httpsCallable("adminManageRoles")({ op: "syncMyClaims" });
+          await auth.currentUser.getIdTokenResult(true);
+          return res && res.data ? res.data : null;
+        } catch (_) {
+          return null;
+        }
+      },
+      async safeSignOut(msg) {
+        try { if (auth) await auth.signOut(); } catch (_) {}
+        if (msg && typeof window.toast === "function") window.toast(msg);
+      }
+    };
     console.log("✅ PackZen Firebase ready (" + fbConfig.projectId + ")!");
   } catch (e) {
     console.error("❌ Firebase init failed:", e);

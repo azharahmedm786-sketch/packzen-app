@@ -1146,6 +1146,9 @@ async function handleGetPartnerPortalSummary(data, context, deps) {
   if (!isAdmin && p.uid && p.uid !== callerUid && partnerDocId !== callerUid) {
     throw new PartnerError("permission-denied", "Access denied to this partner profile.");
   }
+  if (!isAdmin && (p.active === false || ["suspended", "inactive", "rejected"].includes(String(p.partnerStatus || "").toLowerCase()))) {
+    throw new PartnerError("permission-denied", "Your partner account is suspended or inactive.");
+  }
 
   // Fetch bookings attributed by partnerDocId or partnerId (run separate bounded queries so indexes stay simple)
   const queries = [db.collection("bookings").where("partnerDocId", "==", partnerDocId).limit(300).get()];

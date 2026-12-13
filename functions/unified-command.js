@@ -227,7 +227,14 @@ async function getUnifiedCustomerProfile(db, query, context = {}) {
     customerProjects.reduce((sum, p) => sum + p.balanceDue, 0);
 
   // 6. Apply PII protection if caller is not verified owner or admin
-  const isPrivileged = context.isStaff || context.auth?.token?.role === "owner" || context.auth?.token?.role === "admin";
+  const authRbac = require("./auth-rbac");
+  const identity = context && context.auth ? await authRbac.resolveCallerIdentity(db, context) : null;
+  const isPrivileged = Boolean(
+    (context && context.isStaff) ||
+    (identity && (identity.isAdmin || identity.isAdvisor)) ||
+    context.auth?.token?.role === "owner" ||
+    context.auth?.token?.role === "admin"
+  );
   const displayPhone = isPrivileged
     ? (userDoc?.phone || resolvedPhone)
     : (resolvedPhone ? `${resolvedPhone.slice(0, 2)}******${resolvedPhone.slice(-2)}` : "");

@@ -136,6 +136,23 @@ async function handleUpsert(data, context, deps) {
     return { created: true };
   });
   if (out.error) throw new ProfileError(out.error[0], out.error[1]);
+  if (patch.status && typeof deps.syncClaims === "function") {
+    await deps.syncClaims(uid).catch(() => {});
+  }
+  if (patch.status === "suspended" && deps.auth && typeof deps.auth.revokeRefreshTokens === "function") {
+    await deps.auth.revokeRefreshTokens(uid).catch(() => {});
+  }
+  if (typeof deps.writeAuditLog === "function") {
+    await deps.writeAuditLog({
+      action: "driver_profile_upserted",
+      actorUid: caller,
+      actorEmail: context.auth && context.auth.token && context.auth.token.email,
+      actorRole: "admin",
+      targetUid: uid,
+      newStatus: patch.status || null,
+      metadata: { fields: Object.keys(patch) }
+    }).catch(() => {});
+  }
   (deps.logger || console).info("driver_profile_upserted", { uid, by: caller, created: out.created, fields: Object.keys(patch) });
   return { ok: true, created: out.created };
 }

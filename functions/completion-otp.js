@@ -64,10 +64,14 @@ async function loadBooking(deps, bookingId) {
   return snap.data();
 }
 
+const authRbac = require("./auth-rbac");
+
 /** Customer (owner) reads the OTP for an active job. */
 async function handleGetOtp(data, context, deps) {
   const uid = context && context.auth && context.auth.uid;
   if (!uid) throw new OtpError("unauthenticated", "Please sign in.");
+  const identity = await authRbac.resolveCallerIdentity(deps && deps.db, context);
+  if (identity.suspended) throw new OtpError("permission-denied", "Your account is suspended.");
   const bookingId = data && data.bookingId;
   if (!validBookingId(bookingId)) throw new OtpError("invalid-argument", "Invalid booking.");
   const b = await loadBooking(deps, bookingId);

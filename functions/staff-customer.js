@@ -6,26 +6,30 @@
  *    no e-mail → existing customer matched by phone; else guest (null).
  */
 "use strict";
-const OWNER_EMAILS = ["azharahmedm786@gmail.com", "azharahmednaz@gmail.com", "moveeasyblr@gmail.com"]; // = firestore.rules isAdmin
-const STAFF_ROLES = ["admin", "manager", "advisor"];
+const authRbac = require("./auth-rbac");
+const OWNER_EMAILS = ["azharahmedm786@gmail.com", "azharahmednaz@gmail.com", "moveeasyblr@gmail.com"]; // = firestore.rules isAdmin & auth-rbac OWNER_EMAILS
+const STAFF_ROLES = ["super_admin", "admin", "manager", "advisor"];
+
+async function isCallerSuperAdmin(admin, context) {
+  return authRbac.isCallerSuperAdmin(admin, context);
+}
 
 async function isCallerAdmin(admin, context) {
-  if (!context || !context.auth || !context.auth.token) return false;
-  const t = context.auth.token;
-  if (t.email_verified !== true) return false;
-  const email = String(t.email || "").toLowerCase();
-  return OWNER_EMAILS.includes(email);
+  return authRbac.isCallerAdmin(admin, context);
+}
+
+async function isCallerDriver(admin, context) {
+  return authRbac.isCallerDriver(admin, context);
 }
 
 async function staffRoleOf(admin, context) {
-  if (!context || !context.auth) return null;
-  const t = context.auth.token || {};
-  if (OWNER_EMAILS.includes(String(t.email || "").toLowerCase()) && t.email_verified === true) return "admin";
-  const u = await admin.firestore().collection("users").doc(context.auth.uid).get();
-  const r = u.exists ? (u.data() || {}).role || null : null;
-  // Non-owner account can NEVER have admin privileges in PackZen
-  if (r === "admin") return null;
-  return r;
+  const id = await authRbac.resolveCallerIdentity(admin, context);
+  if (!id.authenticated || id.suspended) return null;
+  if (id.isAdmin) return "admin";
+  if (id.isAdvisor) return id.role;
+  if (id.isDriver) return "driver";
+  if (id.isPartner) return "partner";
+  return null;
 }
 
 class StaffCustomerError extends Error { constructor(code, msg) { super(msg); this.code = code; this.publicMessage = msg; } }
@@ -58,4 +62,4 @@ function cleanContact(d) {
   };
 }
 
-module.exports = { staffRoleOf, isCallerAdmin, resolveCustomer, cleanContact, StaffCustomerError, STAFF_ROLES, OWNER_EMAILS };
+module.exports = { staffRoleOf, isCallerAdmin, isCallerSuperAdmin, isCallerDriver, resolveCustomer, cleanContact, StaffCustomerError, STAFF_ROLES, OWNER_EMAILS };

@@ -24,6 +24,15 @@ async function handleCreateServiceOrder(req, deps) {
   try {
     const user = await mp.authenticate(req, deps.verifyIdToken);
     ctx = { uid: user.uid };
+    if (deps.db && typeof deps.db.collection === "function") {
+      try {
+        const uSnap = await deps.db.collection("users").doc(user.uid).get();
+        const uData = uSnap && uSnap.exists ? (uSnap.data() || {}) : {};
+        if (uData.disabled === true || uData.role === "staff_disabled" || ["suspended", "revoked", "disabled"].includes(String(uData.accountStatus || "").toLowerCase())) {
+          return { status: 403, body: { success: false, code: "permission-denied", error: "Your account is suspended. Please contact support." } };
+        }
+      } catch (_) {}
+    }
     if (deps.rateLimit) {
       const rl = await deps.rateLimit(user.uid, req);
       if (!rl.ok) return { status: 429, body: { success: false, code: "rate_limited", error: mp.MSG.rateLimited } };

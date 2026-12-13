@@ -113,15 +113,18 @@ function validateStageTransition(division, fromStage, toStage, allowOverride = f
  * @param {object} context - Authenticated caller context.
  * @returns {Promise<object>}
  */
+const authRbac = require("./auth-rbac");
+
 async function transitionWorkflowStage(db, params, context) {
   const { division, entityType, entityId, fromStage, toStage, notes, overrideReason } = params;
   if (!division || !entityType || !entityId || !toStage) {
     throw new Error("INVALID_WORKFLOW_PARAMS: division, entityType, entityId, and toStage are required.");
   }
 
+  const identity = await authRbac.resolveCallerIdentity(db, context);
   const callerUid = context.auth?.uid || "system";
-  const callerRole = context.auth?.token?.role || (context.auth?.token?.email ? "admin" : "anonymous");
-  const isPrivileged = callerRole === "owner" || callerRole === "admin";
+  const callerRole = identity.authenticated ? identity.role : "anonymous";
+  const isPrivileged = identity.isAdmin || context.auth?.token?.role === "owner";
 
   const isOverride = Boolean(overrideReason);
   if (isOverride && !isPrivileged) {

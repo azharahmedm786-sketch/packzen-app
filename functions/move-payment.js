@@ -81,10 +81,13 @@ async function authenticate(req, verifyIdToken) {
   const token = h.slice(7).trim();
   if (!token) throw new PaymentError(401, "unauthenticated", MSG.auth, "empty bearer token");
   let decoded;
-  try { decoded = await verifyIdToken(token); } catch (e) {
+  try { decoded = await verifyIdToken(token, true); } catch (e) {
     throw new PaymentError(401, "unauthenticated", MSG.auth, "token verification failed");
   }
   if (!decoded || !decoded.uid) throw new PaymentError(401, "unauthenticated", MSG.auth, "token without uid");
+  if (decoded.suspended === true || ["suspended", "revoked", "disabled"].includes(String(decoded.accountStatus || "").toLowerCase())) {
+    throw new PaymentError(403, "permission-denied", "Your account is suspended. Please contact support.", "account suspended");
+  }
   return {
     uid: decoded.uid,
     // Only a verified email is ever used for customer communication.
@@ -181,6 +184,17 @@ async function handleCreateOrder(req, deps) {
   try {
     const user = await authenticate(req, deps.verifyIdToken);
     ctx = { uid: user.uid };
+    if (deps.db && typeof deps.db.collection === "function") {
+      try {
+        const uSnap = await deps.db.collection("users").doc(user.uid).get();
+        const uData = uSnap && uSnap.exists ? (uSnap.data() || {}) : {};
+        if (uData.disabled === true || uData.role === "staff_disabled" || ["suspended", "revoked", "disabled"].includes(String(uData.accountStatus || "").toLowerCase())) {
+          throw new PaymentError(403, "permission-denied", "Your account is suspended. Please contact support.", "account suspended");
+        }
+      } catch (e) {
+        if (e instanceof PaymentError) throw e;
+      }
+    }
     if (deps.rateLimit) {
       const rl = await deps.rateLimit(user.uid, req);
       if (!rl.ok) throw new PaymentError(429, "rate_limited", MSG.rateLimited, "rate limit " + (rl.scope || ""));

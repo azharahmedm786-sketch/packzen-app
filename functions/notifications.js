@@ -483,12 +483,18 @@ exports.retryFailedEmailNotifications = functions
   .runWith({ secrets: BREVO_SECRETS })
   .https.onCall(async (data, context) => {
     if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Must be logged in");
-    const userDoc = await admin.firestore().collection("users").doc(context.auth.uid).get();
-    if (!userDoc.exists || userDoc.data().role !== "admin") {
+    const authRbac = require("./auth-rbac");
+    if (!(await authRbac.isCallerAdmin(admin, context))) {
       throw new functions.https.HttpsError("permission-denied", "Admin only");
     }
     const { retryFailedNotifications } = require("./notification-service");
     const result = await retryFailedNotifications();
+    await authRbac.writeSecurityAuditLog(admin.firestore(), {
+      action: "retry_failed_email_notifications",
+      actorUid: context.auth.uid,
+      actorEmail: context.auth.token && context.auth.token.email,
+      actorRole: (await authRbac.resolveCallerIdentity(admin, context)).role,
+    });
     return result;
   });
 

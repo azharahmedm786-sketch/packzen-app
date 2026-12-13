@@ -23,7 +23,8 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 /** deps: { db, auth, isAdmin(ctx), now, serverTimestamp } */
 async function handleStaff(data, context, deps) {
   if (!context || !context.auth) throw new TeamError("unauthenticated", "Please sign in.");
-  if (!(await deps.isAdmin(context))) throw new TeamError("permission-denied", "Only the owner can manage the team.");
+  const canManage = deps.isSuperAdmin ? await deps.isSuperAdmin(context) : await deps.isAdmin(context);
+  if (!canManage) throw new TeamError("permission-denied", "Only the owner (super admin) can manage the team.");
   const op = data && data.op;
 
   if (op === "list") {
@@ -48,6 +49,8 @@ async function handleStaff(data, context, deps) {
       user = await deps.auth.createUser({ email, displayName: name, password: require("crypto").randomBytes(18).toString("base64url"), disabled: false });
     }
     await deps.db.collection("users").doc(user.uid).set({ name, email, phone: phone || null, role, staff: true, staffSince: deps.now(), updatedAt: deps.serverTimestamp() }, { merge: true });
+    if (typeof deps.syncClaims === "function") await deps.syncClaims(user.uid).catch(() => {});
+    if (typeof deps.writeAuditLog === "function") await deps.writeAuditLog({ action: "staff_created", actorUid: context.auth.uid, actorEmail: context.auth.token && context.auth.token.email, actorRole: "admin", targetUid: user.uid, newRole: role, newStatus: "active" });
     const link = await deps.auth.generatePasswordResetLink(email);
     return { ok: true, uid: user.uid, role, setPasswordLink: link };
   }
@@ -62,17 +65,24 @@ async function handleStaff(data, context, deps) {
   if (op === "setRole") {
     if (!STAFF_ROLES[data.role]) throw new TeamError("invalid-argument", "Choose a role.");
     await ref.update({ role: data.role, updatedAt: deps.serverTimestamp() });
+    if (typeof deps.syncClaims === "function") await deps.syncClaims(uid).catch(() => {});
+    if (typeof deps.writeAuditLog === "function") await deps.writeAuditLog({ action: "staff_role_changed", actorUid: context.auth.uid, actorEmail: context.auth.token && context.auth.token.email, actorRole: "admin", targetUid: uid, previousRole: cur.role, newRole: data.role });
     return { ok: true };
   }
   if (op === "disable") {
-    await ref.update({ role: "staff_disabled", previousRole: cur.role, updatedAt: deps.serverTimestamp() });
+    await ref.update({ role: "staff_disabled", previousRole: cur.role, disabled: true, accountStatus: "suspended", updatedAt: deps.serverTimestamp() });
     await deps.auth.updateUser(uid, { disabled: true });
     await deps.auth.revokeRefreshTokens(uid);
+    if (typeof deps.syncClaims === "function") await deps.syncClaims(uid).catch(() => {});
+    if (typeof deps.writeAuditLog === "function") await deps.writeAuditLog({ action: "staff_disabled", actorUid: context.auth.uid, actorEmail: context.auth.token && context.auth.token.email, actorRole: "admin", targetUid: uid, previousRole: cur.role, newRole: "staff_disabled", previousStatus: "active", newStatus: "suspended" });
     return { ok: true };
   }
   if (op === "enable") {
-    await ref.update({ role: STAFF_ROLES[cur.previousRole] ? cur.previousRole : "advisor", updatedAt: deps.serverTimestamp() });
+    const nextRole = STAFF_ROLES[cur.previousRole] ? cur.previousRole : "advisor";
+    await ref.update({ role: nextRole, disabled: false, accountStatus: "active", updatedAt: deps.serverTimestamp() });
     await deps.auth.updateUser(uid, { disabled: false });
+    if (typeof deps.syncClaims === "function") await deps.syncClaims(uid).catch(() => {});
+    if (typeof deps.writeAuditLog === "function") await deps.writeAuditLog({ action: "staff_enabled", actorUid: context.auth.uid, actorEmail: context.auth.token && context.auth.token.email, actorRole: "admin", targetUid: uid, previousRole: cur.role, newRole: nextRole, previousStatus: "suspended", newStatus: "active" });
     return { ok: true };
   }
   if (op === "resetLink") return { ok: true, setPasswordLink: await deps.auth.generatePasswordResetLink(cur.email) };

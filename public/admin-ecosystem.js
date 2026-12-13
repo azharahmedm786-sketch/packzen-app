@@ -84,10 +84,10 @@
     customEnd: "",
     pipelineSearch: "",
     pipelineDivFilter: "all",
-    technicians: loadLocal(STORAGE_KEYS.technicians, []),
-    projects: loadLocal(STORAGE_KEYS.projects, []),
-    ledger: loadLocal(STORAGE_KEYS.ledger, []),
-    prospects: loadLocal(STORAGE_KEYS.prospects, []),
+    technicians: [],
+    projects: [],
+    ledger: [],
+    prospects: [],
     assumptions: loadLocal(STORAGE_KEYS.assumptions, DEFAULT_ASSUMPTIONS),
     allLeads: [],
     serverOverview: null,
@@ -2374,6 +2374,19 @@
     renderProspects,
     renderOverviewKPIs,
 
+    reset() {
+      (state.activeUnsubscribers || []).forEach((u) => { try { if (typeof u === "function") u(); } catch (_) {} });
+      state.activeUnsubscribers = [];
+      state.technicians = [];
+      state.projects = [];
+      state.ledger = [];
+      state.prospects = [];
+      state.allLeads = [];
+      ["technicians", "projects", "ledger", "prospects"].forEach((k) => {
+        try { localStorage.removeItem(STORAGE_KEYS[k]); } catch (_) {}
+      });
+    },
+
     init() {
       // Wait for verified admin auth before opening restricted Firestore listeners
       if (!window.adminUser && !(window._firebase && window._firebase.auth && window._firebase.auth.currentUser)) {
@@ -2397,7 +2410,6 @@
           const list = snap.docs.map(d => Object.assign({ id: d.id, persistence: "firestore" }, d.data()));
           if (list.length > 0) {
             state.technicians = list;
-            saveLocal(STORAGE_KEYS.technicians, list);
           }
           if (document.getElementById("sectionHomeservices")?.classList.contains("active")) renderHomeServices();
         }, () => {});
@@ -2408,7 +2420,6 @@
           const list = snap.docs.map(d => Object.assign({ id: d.id, persistence: "firestore" }, d.data()));
           if (list.length > 0) {
             state.projects = list;
-            saveLocal(STORAGE_KEYS.projects, list);
           }
           if (document.getElementById("sectionDigitalprojects")?.classList.contains("active")) renderDigitalProjects();
         }, () => {});
@@ -2419,7 +2430,6 @@
           const list = snap.docs.map(d => Object.assign({ id: d.id, persistence: "firestore" }, d.data()));
           if (list.length > 0) {
             state.ledger = list;
-            saveLocal(STORAGE_KEYS.ledger, list);
           }
           renderOverviewKPIs();
           if (document.getElementById("sectionLedger")?.classList.contains("active")) renderLedger();
@@ -2431,7 +2441,6 @@
           const list = snap.docs.map(d => Object.assign({ id: d.id, persistence: "firestore" }, d.data()));
           if (list.length > 0) {
             state.prospects = list;
-            saveLocal(STORAGE_KEYS.prospects, list);
           }
           if (document.getElementById("sectionProspects")?.classList.contains("active")) renderProspects();
         }, () => {});

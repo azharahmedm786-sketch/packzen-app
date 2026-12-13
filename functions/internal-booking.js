@@ -204,10 +204,16 @@ function isCommissionEligibleStatus(status, allowCancelled) {
   return true;
 }
 
+const authRbac = require("./auth-rbac");
+
 async function resolveRole(context, deps) {
   if (!context || !context.auth) throw new InternalBookingError("unauthenticated", "Please sign in.");
+  const identity = await authRbac.resolveCallerIdentity(deps && deps.db, context);
+  if (identity.suspended) {
+    throw new InternalBookingError("permission-denied", "Staff account is suspended.");
+  }
   const role = deps.staffRole ? await deps.staffRole(context) : ((await deps.isAdmin(context)) ? "admin" : null);
-  if (!["admin", "manager", "advisor"].includes(role)) {
+  if (!["super_admin", "admin", "manager", "advisor"].includes(role)) {
     throw new InternalBookingError("permission-denied", "Staff authorization required.");
   }
   return role;
@@ -783,6 +789,20 @@ async function handleEditInternalBooking(data, context, deps) {
 
     if ("vendorId" in d || "driverUid" in d) {
       const vid = s(d.vendorId ?? d.driverUid, 128) || null;
+      if (vid && db && typeof db.collection === "function") {
+        try {
+          const vUser = await tx.get(db.collection("users").doc(vid));
+          if (vUser && vUser.exists && (vUser.data() || {}).role === "customer") {
+            throw new InternalBookingError("failed-precondition", "Cannot assign a customer account as driver or vendor.");
+          }
+          const vProf = await tx.get(db.collection("driverProfiles").doc(vid));
+          if (vProf && vProf.exists && (vProf.data() || {}).status === "suspended") {
+            throw new InternalBookingError("failed-precondition", "Cannot assign a suspended driver/vendor.");
+          }
+        } catch (err) {
+          if (err instanceof InternalBookingError) throw err;
+        }
+      }
       track("vendorId", vid);
       patch.driverUid = vid;
     }

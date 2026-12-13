@@ -88,6 +88,22 @@ async function handleReview(data, context, deps) {
     return { pd, approved: true, profile, partnerId: assignedId };
   });
   if (out.error) throw new ReviewError(out.error[0], out.error[1]);
+  if (out.approved && typeof deps.syncClaims === "function") {
+    await deps.syncClaims(uid).catch(() => {});
+  }
+  if (typeof deps.writeAuditLog === "function") {
+    await deps.writeAuditLog({
+      action: out.approved ? "partner_approved" : "partner_rejected",
+      actorUid: caller,
+      actorEmail: context.auth && context.auth.token && context.auth.token.email,
+      actorRole: "admin",
+      targetUid: uid,
+      newRole: out.approved ? "driver" : null,
+      newStatus: out.approved ? "active" : "rejected",
+      reason: reason || null,
+      metadata: { partnerId: out.partnerId || null }
+    }).catch(() => {});
+  }
   try {
     await deps.notify({ phone: String(out.pd.ownerPhone || "").replace(/^\+?91/, ""), email: out.pd.email || null,
       name: out.pd.ownerFirstName || out.pd.ownerName || "Partner", approved: out.approved, reason });

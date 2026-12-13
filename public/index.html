@@ -2056,7 +2056,6 @@ window.addEventListener('load', function() {
 <script>
 (function() {
   var ADMIN_EMAILS = [
-    "admin@packzen.com",
     "moveeasyblr@gmail.com",
     "azharahmedm786@gmail.com",
     "azharahmednaz@gmail.com"
@@ -2069,17 +2068,20 @@ window.addEventListener('load', function() {
   }
   waitFB(function() {
     window._firebase.auth.onAuthStateChanged(function(user) {
-      if (!user) { document.getElementById("adminNavLink").style.display = "none"; return; }
-      if (ADMIN_EMAILS.includes((user.email || "").toLowerCase())) {
-        document.getElementById("adminNavLink").style.display = "";
+      var navLink = document.getElementById("adminNavLink");
+      if (!navLink) return;
+      if (!user || !user.emailVerified) { navLink.style.display = "none"; return; }
+      if (window.PackZenAuth) {
+        window.PackZenAuth.resolveSession().then(function(s) {
+          navLink.style.display = (s && !s.suspended && s.isAdmin) ? "" : "none";
+        }).catch(function() { navLink.style.display = "none"; });
         return;
       }
-      window._firebase.db.collection("users").doc(user.uid).get()
-        .then(function(doc) {
-          document.getElementById("adminNavLink").style.display =
-            (doc.exists && doc.data()?.role === "admin") ? "" : "none";
-        })
-        .catch(function() { document.getElementById("adminNavLink").style.display = "none"; });
+      if (ADMIN_EMAILS.includes((user.email || "").toLowerCase())) {
+        navLink.style.display = "";
+        return;
+      }
+      navLink.style.display = "none";
     });
   });
 })();

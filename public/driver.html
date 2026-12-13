@@ -521,21 +521,41 @@ function driverLogin() {
   waitFB(() => {
     const { auth, db } = window._firebase;
     auth.signInWithEmailAndPassword(email, pass)
-      .then(cred => db.collection("users").doc(cred.user.uid).get().then(doc => {
-        const role = doc.exists ? doc.data().role : null;
-        if (role !== "driver" && role !== "admin") {
+      .then(async (cred) => {
+        const session = window.PackZenAuth ? await window.PackZenAuth.resolveSession({ forceRefresh: true }) : null;
+        if (session && session.suspended) {
           auth.signOut();
-          err.textContent = role === "partner" || role === "customer"
-            ? "This account isn't an approved PackZen partner yet. If you applied, we'll SMS you once approved."
-            : "Access denied. Driver accounts only.";
+          err.textContent = "Your account is suspended. Please contact PackZen support.";
           return;
         }
-        if (role === "admin") { driverUser = cred.user; pzDriverPreview(); showApp(doc.data()); return; }
-        return pzCrewGate(cred.user).then(okToEnter => {
-          if (!okToEnter) { auth.signOut(); err.textContent = "Your partner account is deactivated. Please contact PackZen on 99450 95453."; return; }
-          driverUser = cred.user; showApp(doc.data());
+        return db.collection("users").doc(cred.user.uid).get().then(doc => {
+          const ud = doc.exists ? (doc.data() || {}) : {};
+          const role = ud.role || null;
+          if (ud.disabled === true || role === "staff_disabled" || ["suspended", "revoked", "disabled", "inactive"].includes(String(ud.accountStatus || "").toLowerCase())) {
+            auth.signOut();
+            err.textContent = "Your account is deactivated. Please contact PackZen on 99450 95453.";
+            return;
+          }
+          const isAdminPreview = (session && session.isAdmin) || (role === "admin" && cred.user.emailVerified === true && window.PackZenAuth && window.PackZenAuth.OWNER_EMAILS.includes((cred.user.email || "").toLowerCase()));
+          if (role !== "driver" && role !== "admin") {
+            auth.signOut();
+            err.textContent = role === "partner" || role === "customer"
+              ? "This account isn't an approved PackZen partner yet. If you applied, we'll SMS you once approved."
+              : "Access denied. Driver accounts only.";
+            return;
+          }
+          if (role === "admin" && !isAdminPreview) {
+            auth.signOut();
+            err.textContent = "Verified administrator permissions required for preview.";
+            return;
+          }
+          if (isAdminPreview) { driverUser = cred.user; pzDriverPreview(); showApp(ud); return; }
+          return pzCrewGate(cred.user).then(okToEnter => {
+            if (!okToEnter) { auth.signOut(); err.textContent = "Your partner account is deactivated. Please contact PackZen on 99450 95453."; return; }
+            driverUser = cred.user; showApp(ud);
+          });
         });
-      }))
+      })
       .catch(e => {
         console.error('Driver Auth Error:', e.code, e.message);
         err.textContent = "Login failed: " + (e.code === "auth/wrong-password" ? "Wrong password" : e.message);
@@ -591,19 +611,38 @@ waitFB(() => {
   window.pzCrewGate = function (user) {
     return window._firebase.db.collection("driverProfiles").doc(user.uid).get()
       .then(p => !(p.exists && p.data().status === "suspended"))
-      .catch(() => true);
+      .catch(() => false);
   };
-  window._firebase.auth.onAuthStateChanged(u => {
-    if (!u) return;
+  window._firebase.auth.onAuthStateChanged(async u => {
+    if (!u) {
+      driverUser = null;
+      document.getElementById("driverApp").classList.remove("active");
+      document.getElementById("bottomNav").classList.remove("active");
+      document.getElementById("driverLogin").style.display = "flex";
+      return;
+    }
+    const session = window.PackZenAuth ? await window.PackZenAuth.resolveSession({ forceRefresh: true }).catch(() => null) : null;
+    if (session && session.suspended) {
+      window._firebase.auth.signOut();
+      return;
+    }
     window._firebase.db.collection("users").doc(u.uid).get().then(doc => {
-      if (doc.exists && doc.data().role === "driver") {
+      const ud = doc.exists ? (doc.data() || {}) : {};
+      if (ud.disabled === true || ud.role === "staff_disabled" || ["suspended", "revoked", "disabled", "inactive"].includes(String(ud.accountStatus || "").toLowerCase())) {
+        window._firebase.auth.signOut();
+        return;
+      }
+      if (doc.exists && ud.role === "driver") {
         pzCrewGate(u).then(okToEnter => {
           if (!okToEnter) { window._firebase.auth.signOut(); const e = document.getElementById("drvErr"); if (e) e.textContent = "Your partner account is deactivated. Please contact PackZen on 99450 95453."; return; }
-          driverUser = u; showApp(doc.data());
+          driverUser = u; showApp(ud);
         });
+      } else if ((session && session.isAdmin) || (ud.role === "admin" && u.emailVerified === true && window.PackZenAuth && window.PackZenAuth.OWNER_EMAILS.includes((u.email || "").toLowerCase()))) {
+        driverUser = u; pzDriverPreview(); showApp(ud);
+      } else {
+        window._firebase.auth.signOut();
       }
-      else if (doc.exists && doc.data().role === "admin") { driverUser = u; pzDriverPreview(); showApp(doc.data()); }
-    });
+    }).catch(() => { window._firebase.auth.signOut(); });
   });
 });
 

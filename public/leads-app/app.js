@@ -45,14 +45,35 @@
 
   window._firebase.auth.onAuthStateChanged(function (u) {
     if (unsub) { unsub(); unsub = null; }
-    if (!u) return showLogin();
+    if (!u) { leads = []; return showLogin(); }
     db().collection("users").doc(u.uid).get().then(function (d) {
-      // Owner emails (same allow-list as firestore.rules isAdmin) always get in, like admin.html.
       var OWNER = ["azharahmedm786@gmail.com", "azharahmednaz@gmail.com", "moveeasyblr@gmail.com"];
-      var role = d.exists ? d.data().role : null, email = String(u.email || "").toLowerCase();
-      if (["admin", "manager", "advisor"].indexOf(role) < 0 && OWNER.indexOf(email) < 0) { window._firebase.auth.signOut(); return showLogin("This app is for the PackZen team only. Signed in as " + (u.email || "unknown") + "."); }
+      var uData = d.exists ? (d.data() || {}) : {};
+      var role = uData.role || null, email = String(u.email || "").toLowerCase();
+      var isSuspended = uData.disabled === true || role === "staff_disabled" || ["suspended", "revoked", "disabled", "inactive"].includes(String(uData.accountStatus || "").toLowerCase());
+      var ALLOWED_ROLES = ["admin", "manager", "advisor"];
+      var isStaffRole = ["manager", "advisor"].indexOf(role) >= 0;
+      var isVerifiedOwner = u.emailVerified === true && OWNER.indexOf(email) >= 0;
+      var isVerifiedAdminClaim = false;
+      if (window.PackZenAuth && typeof window.PackZenAuth.resolveSession === "function") {
+        // Resolve claims asynchronously when available without allowing unverified users/{uid}.role='admin'
+        return window.PackZenAuth.resolveSession({ forceRefresh: true }).then(function (s) {
+          isVerifiedAdminClaim = !!(s && !s.suspended && (s.isAdmin || s.isAdvisor));
+          if (isSuspended || !ALLOWED_ROLES.length || (!isVerifiedAdminClaim && !isStaffRole && !isVerifiedOwner)) {
+            leads = [];
+            window._firebase.auth.signOut();
+            return showLogin(isSuspended ? "Your staff account is suspended." : ("This app is for the PackZen team only. Signed in as " + (u.email || "unknown") + "."));
+          }
+          $("login").hidden = true; $("app").hidden = false; start();
+        });
+      }
+      if (isSuspended || (!isStaffRole && !isVerifiedOwner)) {
+        leads = [];
+        window._firebase.auth.signOut();
+        return showLogin(isSuspended ? "Your staff account is suspended." : ("This app is for the PackZen team only. Signed in as " + (u.email || "unknown") + "."));
+      }
       $("login").hidden = true; $("app").hidden = false; start();
-    }).catch(function () { showLogin("Could not check your access. Try again."); });
+    }).catch(function () { leads = []; showLogin("Could not check your access. Try again."); });
   });
 
   /* ---------- data ---------- */

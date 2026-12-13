@@ -3140,7 +3140,7 @@ async function submitReview() {
     try {
       const reviewId = `${bookingId}_${currentUser.uid}`;
       await window._firebase.db.collection("reviews").doc(reviewId).set({
-        text, name, rating: currentRating, uid: currentUser.uid, email: currentUser.email || null, bookingId,
+        text, name, rating: currentRating, uid: currentUser.uid, bookingId,
         status: "pending", date: new Date().toLocaleDateString("en-IN"), createdAt: firebase.firestore.FieldValue.serverTimestamp()
       });
       closeReviewModal(); showToast("🌟 Thank you! Your review will appear after a quick check.");
@@ -3151,10 +3151,16 @@ async function submitReview() {
 async function loadReviewsPublic() {
   waitForFirebase(async () => {
     try {
-      // newest first; only reviews an admin approved are shown (no composite index needed)
-      const all = await window._firebase.db.collection("reviews").orderBy("createdAt","desc").limit(40).get();
-      const snap = { docs: all.docs.filter(d => (d.data() || {}).status === "approved" && Number((d.data() || {}).rating) >= 1).slice(0, 6) };
-      snap.size = snap.docs.length; snap.empty = !snap.size; snap.forEach = (fn) => snap.docs.forEach(fn);
+      // Filter approved status to match firestore.rules, sort client-side without requiring extra composite index
+      const all = await window._firebase.db.collection("reviews").where("status", "==", "approved").limit(40).get();
+      const sortedDocs = all.docs.slice().sort((a, b) => {
+        const ta = a.data()?.createdAt?.toMillis ? a.data().createdAt.toMillis() : 0;
+        const tb = b.data()?.createdAt?.toMillis ? b.data().createdAt.toMillis() : 0;
+        return tb - ta;
+      });
+      const approvedDocs = sortedDocs.filter(d => (d.data() || {}).status === "approved" && Number((d.data() || {}).rating) >= 1).slice(0, 6);
+      const snap = { docs: approvedDocs, size: approvedDocs.length, empty: !approvedDocs.length };
+      snap.forEach = (fn) => snap.docs.forEach(fn);
       if (snap.empty) return;
       const grid = document.getElementById("reviewsGrid");
       const countEl = document.getElementById("reviewCountLabel");
@@ -4353,10 +4359,12 @@ async function submitDriverRating() {
     const driverUid = bookingDoc.data()?.driverUid;
     if (driverUid) {
       await window._firebase.db.collection("driverRatings").add({ driverUid, bookingDocId: ratingBookingDocId, rating: selectedDriverRating, feedback, customerUid: currentUser.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
-      const ratingsSnap = await window._firebase.db.collection("driverRatings").where("driverUid","==",driverUid).get();
-      const ratings = ratingsSnap.docs.map(d => d.data().rating);
-      const avg = ratings.reduce((a,b) => a+b,0) / ratings.length;
-      await window._firebase.db.collection("drivers").doc(driverUid).update({ avgRating: Math.round(avg*10)/10, totalRatings: ratings.length }).catch(()=>{});
+      try {
+        const ratingsSnap = await window._firebase.db.collection("driverRatings").where("driverUid","==",driverUid).get();
+        const ratings = ratingsSnap.docs.map(d => d.data().rating);
+        const avg = ratings.reduce((a,b) => a+b,0) / ratings.length;
+        await window._firebase.db.collection("drivers").doc(driverUid).update({ avgRating: Math.round(avg*10)/10, totalRatings: ratings.length }).catch(()=>{});
+      } catch (_) {}
     }
     closeRateDriverModal(); showToast("⭐ Thanks for rating your driver!"); loadUserBookings();
   } catch(e) { showToast("Error: " + e.message); }

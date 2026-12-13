@@ -3,7 +3,7 @@
   "private": true,
   "description": "Firestore security rules regression suite (runs in the local emulator only, demo project — never touches production)",
   "scripts": {
-    "test": "firebase emulators:exec --only firestore --project demo-packzen --config firebase.json \"node firestore.rules.test.mjs && node phase1-unified-security.test.mjs && node persistence-emulator.test.mjs && node submitlead-integration.test.mjs\""
+    "test": "firebase emulators:exec --only firestore,storage --project demo-packzen --config ../../firebase.json \"node firestore.rules.test.mjs && node phase1-unified-security.test.mjs && node security-hardening.test.mjs && node storage.rules.test.mjs && node persistence-emulator.test.mjs && node submitlead-integration.test.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "5.0.2",

@@ -17,12 +17,17 @@ const functions = require("firebase-functions/v1");
 const admin     = require("firebase-admin");
 
 const PROVIDER_MAP = { "google.com": "google", "apple.com": "apple" };
+const authRbac = require("./auth-rbac");
 
 exports.syncOAuthUserProfile = functions
   .region("asia-south1")
   .https.onCall(async (data, context) => {
     if (!context.auth) {
       throw new functions.https.HttpsError("unauthenticated", "Must be signed in.");
+    }
+    const callerId = await authRbac.resolveCallerIdentity(admin, context);
+    if (callerId.suspended) {
+      throw new functions.https.HttpsError("permission-denied", "Your account is suspended. Contact support.");
     }
 
     const uid = context.auth.uid;

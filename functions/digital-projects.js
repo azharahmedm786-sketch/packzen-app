@@ -12,6 +12,7 @@
 "use strict";
 
 const { isCallerAdmin } = require("./staff-customer");
+const authRbac = require("./auth-rbac");
 const producers = require("./automation-producers");
 
 const VALID_PROJECT_STATUSES = Object.freeze([
@@ -550,17 +551,16 @@ async function getCustomerDigitalProjects(db, data = {}, context = {}) {
     throw new Error("UNAUTHENTICATED: Please sign in to view your Digital projects.");
   }
 
+  const identity = await authRbac.resolveCallerIdentity(db, context);
+  if (identity.suspended) {
+    throw new Error("PERMISSION_DENIED: Account is suspended.");
+  }
+
   const tok = (context && context.auth && context.auth.token) || {};
   const verifiedEmail = tok.email && tok.email_verified === true ? cleanEmail(tok.email) : "";
   let userPhone = cleanPhone(tok.phone_number || "");
-  if (!userPhone && typeof db.collection("users").doc === "function") {
-    try {
-      const uSnap = await db.collection("users").doc(uid).get();
-      if (uSnap && uSnap.exists) {
-        const u = uSnap.data() || {};
-        userPhone = cleanPhone(u.phone || "");
-      }
-    } catch (_) {}
+  if (!userPhone && identity.userData && identity.userData.phoneVerified === true) {
+    userPhone = cleanPhone(identity.userData.phone || "");
   }
 
   const snap = await db.collection("projects").limit(200).get();

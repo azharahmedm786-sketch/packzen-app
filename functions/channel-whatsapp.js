@@ -502,10 +502,11 @@ function verifyWebhookSignature(rawBody, signatureHeader, appSecret) {
  */
 function handleWebhookGet(query, verifyToken) {
   const mode = query["hub.mode"];
-  const token = query["hub.verify_token"];
+  const token = String(query["hub.verify_token"] || "");
   const challenge = query["hub.challenge"];
 
-  if (mode === "subscribe" && token === verifyToken) {
+  if (mode === "subscribe" && verifyToken && token.length === verifyToken.length &&
+      crypto.timingSafeEqual(Buffer.from(token, "utf8"), Buffer.from(String(verifyToken), "utf8"))) {
     return { status: 200, challenge };
   }
   return { status: 403, error: "VERIFICATION_TOKEN_MISMATCH" };

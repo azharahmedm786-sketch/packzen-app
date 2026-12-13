@@ -25,9 +25,13 @@ class BalancePayError extends Error {
   constructor(code, message) { super(message); this.code = code; this.publicMessage = message; }
 }
 
+const { resolveCallerIdentity } = require("./auth-rbac");
+
 async function handleCreateBalanceOrder(data, context, deps) {
   const uid = context && context.auth && context.auth.uid;
   if (!uid) throw new BalancePayError("unauthenticated", "Please sign in to pay.");
+  const identity = await resolveCallerIdentity(deps.db, context);
+  if (identity.suspended) throw new BalancePayError("permission-denied", "Your account is suspended. Contact support.");
   const bookingId = data && data.bookingId;
   if (typeof bookingId !== "string" || !/^[A-Za-z0-9_-]{6,128}$/.test(bookingId)) throw new BalancePayError("invalid-argument", "Invalid booking.");
   const reqId = (data && typeof data.requestId === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(data.requestId)) ? data.requestId : null;

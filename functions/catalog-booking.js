@@ -23,6 +23,7 @@ const { defineSecret } = require("firebase-functions/params");
 const { BREVO_SECRETS } = require("./brevo-client");
 const { priceCart, validateDetails, validRequestId } = require("./catalog-pricing");
 const { loadPricingConfig } = require("./pricing-config");
+const authRbac = require("./auth-rbac");
 const partnerMgmt = require("./partner-management");
 const mp = require("./move-payment");
 const { handleCreateServiceOrder } = require("./catalog-payment");
@@ -137,8 +138,13 @@ function buildBooking({ uid, requestId, details, cart, status, paid, paymentType
 async function authUid(req) {
   const h = req.headers.authorization;
   if (!h || !h.startsWith("Bearer ")) return null;
-  try { return (await admin.auth().verifyIdToken(h.split("Bearer ")[1])).uid; }
-  catch (e) { return null; }
+  try {
+    const decoded = await admin.auth().verifyIdToken(h.split("Bearer ")[1], true);
+    if (!decoded || decoded.suspended === true || ["suspended", "revoked", "disabled"].includes(String(decoded.accountStatus || "").toLowerCase())) {
+      return null;
+    }
+    return decoded.uid;
+  } catch (e) { return null; }
 }
 
 async function prepare(db, data) {
@@ -157,6 +163,10 @@ exports.createServiceBooking = functions
   .https.onCall(async (data, context) => {
     if (!context.auth) {
       throw new functions.https.HttpsError("unauthenticated", "Please sign in to book.");
+    }
+    const callerId = await authRbac.resolveCallerIdentity(admin, context);
+    if (callerId.suspended) {
+      throw new functions.https.HttpsError("permission-denied", "Your account is suspended. Please contact support.");
     }
     if (!validRequestId(data && data.requestId)) {
       throw new functions.https.HttpsError("invalid-argument", "Missing request id.");

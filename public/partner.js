@@ -113,13 +113,25 @@ function requirePartner(onReady) {
             goLogin();
             return;
           }
-          var data = doc.data();
+          var data = doc.data() || {};
+          if (data.active === false || ["suspended", "inactive", "rejected"].includes(String(data.partnerStatus || "").toLowerCase())) {
+            window._firebase.auth.signOut();
+            showToast("Your partner account is suspended or inactive. Contact support.");
+            goLogin();
+            return;
+          }
           if (data.verificationStatus === "pending") {
             window.location.href = "registration-success.html?status=pending";
             return;
           }
           if (data.verificationStatus === "rejected") {
             window.location.href = "registration-success.html?status=rejected";
+            return;
+          }
+          if (data.verificationStatus !== "approved") {
+            window._firebase.auth.signOut();
+            showToast("Partner verification status invalid. Contact support.");
+            goLogin();
             return;
           }
           // Approved partners work from the crew app (job offers, OTP, earnings, payouts).
@@ -144,9 +156,15 @@ function requirePartner(onReady) {
 }
 
 function pzIsAdmin(uid) {
-  return window._firebase.db.collection("users").doc(uid).get()
-    .then(function (d) { return d.exists && d.data().role === "admin"; })
-    .catch(function () { return false; });
+  if (window.PackZenAuth) {
+    return window.PackZenAuth.resolveSession({ forceRefresh: true })
+      .then(function (s) { return !!(s && !s.suspended && s.isAdmin); })
+      .catch(function () { return false; });
+  }
+  var user = window._firebase && window._firebase.auth && window._firebase.auth.currentUser;
+  if (!user || user.uid !== uid || user.emailVerified !== true) return Promise.resolve(false);
+  var email = String(user.email || "").toLowerCase();
+  return Promise.resolve(["azharahmedm786@gmail.com", "azharahmednaz@gmail.com", "moveeasyblr@gmail.com"].indexOf(email) >= 0);
 }
 function pzPreviewBanner() {
   if (document.getElementById("pzPreviewBanner")) return;

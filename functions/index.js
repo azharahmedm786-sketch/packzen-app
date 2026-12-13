@@ -29,6 +29,7 @@ const completionOtp = require("./completion-otp");
 const { claimPending } = require("./queue-claim");
 const { validRequestId } = require("./catalog-pricing");
 const { isCallerAdmin, staffRoleOf, resolveCustomer } = require("./staff-customer");
+const authRbac = require("./auth-rbac");
 const partnerMgmt = require("./partner-management");
 const internalBooking = require("./internal-booking");
 /* ============================================================
@@ -234,18 +235,25 @@ exports.sendWhatsApp = functions
 exports.retrySMS = functions
   .region("asia-south1")
   .https.onCall(async (data, context) => {
-    // Only allow admin users
     if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Must be logged in");
-    const userDoc = await admin.firestore().collection("users").doc(context.auth.uid).get();
-    if (!userDoc.exists || userDoc.data().role !== "admin") {
+    if (!(await authRbac.isCallerAdmin(admin, context))) {
       throw new functions.https.HttpsError("permission-denied", "Admin only");
     }
 
-    const { docId } = data;
-    if (!docId) throw new functions.https.HttpsError("invalid-argument", "docId required");
+    const docId = data && data.docId;
+    if (typeof docId !== "string" || !/^[A-Za-z0-9_-]{4,128}$/.test(docId)) {
+      throw new functions.https.HttpsError("invalid-argument", "Valid docId required");
+    }
 
     await admin.firestore().collection("smsQueue").doc(docId).update({
       status: "pending", retries: 0
+    });
+    await authRbac.writeSecurityAuditLog(admin.firestore(), {
+      action: "retry_sms",
+      actorUid: context.auth.uid,
+      actorEmail: context.auth.token && context.auth.token.email,
+      actorRole: (await authRbac.resolveCallerIdentity(admin, context)).role,
+      metadata: { docId }
     });
     return { success: true };
   });
@@ -257,18 +265,25 @@ exports.retrySMS = functions
 exports.retryWhatsApp = functions
   .region("asia-south1")
   .https.onCall(async (data, context) => {
-    // Only allow admin users
     if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Must be logged in");
-    const userDoc = await admin.firestore().collection("users").doc(context.auth.uid).get();
-    if (!userDoc.exists || userDoc.data().role !== "admin") {
+    if (!(await authRbac.isCallerAdmin(admin, context))) {
       throw new functions.https.HttpsError("permission-denied", "Admin only");
     }
 
-    const { docId } = data;
-    if (!docId) throw new functions.https.HttpsError("invalid-argument", "docId required");
+    const docId = data && data.docId;
+    if (typeof docId !== "string" || !/^[A-Za-z0-9_-]{4,128}$/.test(docId)) {
+      throw new functions.https.HttpsError("invalid-argument", "Valid docId required");
+    }
 
     await admin.firestore().collection("whatsappQueue").doc(docId).update({
       status: "pending", retries: 0
+    });
+    await authRbac.writeSecurityAuditLog(admin.firestore(), {
+      action: "retry_whatsapp",
+      actorUid: context.auth.uid,
+      actorEmail: context.auth.token && context.auth.token.email,
+      actorRole: (await authRbac.resolveCallerIdentity(admin, context)).role,
+      metadata: { docId }
     });
     return { success: true };
   });
@@ -438,6 +453,10 @@ exports.calculatePackingQuote = functions
     res.set("Access-Control-Allow-Headers", "Content-Type");
     if (req.method === "OPTIONS") return res.status(204).send("");
     if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Method not allowed" });
+    const rl = await rateLimit.consumeAll(admin.firestore(), [
+      { scope: "packingQuoteIp", subject: rateLimit.clientIp(req), limit: 120, windowMs: 10 * 60 * 1000 },
+    ], functions.logger);
+    if (!rl.ok) return res.status(429).json({ ok: false, error: "Too many quote requests. Please wait a moment." });
     const body = req.body && req.body.data ? req.body.data : (req.body || {});
     const fullCfg = await PRICING_CONFIG_MOD.loadPricingConfig(admin.firestore(), { logger: functions.logger });
     const result = PackZenPricing.calculatePackingQuote(body, fullCfg);
@@ -592,6 +611,10 @@ exports.createBooking = functions
     if (!context.auth) {
       throw new functions.https.HttpsError("unauthenticated", "Must be logged in to create a booking.");
     }
+    const callerIdentity = await authRbac.resolveCallerIdentity(admin, context);
+    if (callerIdentity.suspended) {
+      throw new functions.https.HttpsError("permission-denied", "Your account is suspended. Please contact support.");
+    }
     const rl = await rateLimit.consumeAll(admin.firestore(), [
       Object.assign({ scope: "bookingUid", subject: context.auth.uid }, rateLimit.LIMITS.bookingUid),
       Object.assign({ scope: "bookingIp", subject: rateLimit.clientIp(context.rawRequest) }, rateLimit.LIMITS.bookingIp),
@@ -671,13 +694,43 @@ exports.createBooking = functions
       "photos"
     ];
 
+    if (bookingDetails.date !== undefined && bookingDetails.date !== null && bookingDetails.date !== "" &&
+        !/^\d{4}-\d{2}-\d{2}$/.test(String(bookingDetails.date))) {
+      throw new functions.https.HttpsError("invalid-argument", "Invalid moving date format.");
+    }
+    if (bookingDetails.phone !== undefined && bookingDetails.phone !== null && bookingDetails.phone !== "") {
+      const cleanPh = String(bookingDetails.phone).replace(/\D/g, "").replace(/^(91|0)(?=\d{10}$)/, "");
+      if (!/^[6-9]\d{9}$/.test(cleanPh)) {
+        throw new functions.https.HttpsError("invalid-argument", "Invalid 10-digit mobile number.");
+      }
+      bookingDetails.phone = cleanPh;
+    }
+    if (bookingDetails.email !== undefined && bookingDetails.email !== null && bookingDetails.email !== "") {
+      const cleanEm = String(bookingDetails.email).trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEm)) {
+        throw new functions.https.HttpsError("invalid-argument", "Invalid email address.");
+      }
+      bookingDetails.email = cleanEm.slice(0, 120);
+    }
+    if (bookingDetails.photos !== undefined) {
+      if (!Array.isArray(bookingDetails.photos) || bookingDetails.photos.length > 8 ||
+          bookingDetails.photos.some((p) => typeof p !== "string" || p.length > 2048)) {
+        throw new functions.https.HttpsError("invalid-argument", "Invalid photos list.");
+      }
+    }
+
     const finalPayload = {};
     for (const key of safeFields) {
-      if (bookingDetails[key] !== undefined) finalPayload[key] = bookingDetails[key];
+      if (bookingDetails[key] !== undefined) {
+        finalPayload[key] = typeof bookingDetails[key] === "string"
+          ? bookingDetails[key].slice(0, 600)
+          : bookingDetails[key];
+      }
     }
 
     finalPayload.customerUid = context.auth.uid;
     finalPayload.division = "logistics";
+    finalPayload.source = "website";
     finalPayload.total = quote.finalTotal;
     finalPayload.distance = quote.km;
     finalPayload.originalTotal = quote.finalTotal;
@@ -1146,11 +1199,17 @@ const driverProfile = require("./driver-profile");
 const assignment = require("./assignment");
 function staffDeps() {
   return {
-    db: admin.firestore(), now: () => Date.now(), logger: functions.logger,
+    db: admin.firestore(), auth: admin.auth(), now: () => Date.now(), logger: functions.logger,
     serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
-    isAdmin: async (ctx) => isCallerAdmin(admin, ctx),
-    isAdvisor: async (ctx) => (await staffRole(ctx)) === "advisor",
-    isDriver: async (ctx) => (await staffRole(ctx)) === "driver",
+    isSuperAdmin: async (ctx) => authRbac.isCallerSuperAdmin(admin, ctx),
+    isAdmin: async (ctx) => authRbac.isCallerAdmin(admin, ctx),
+    isAdvisor: async (ctx) => authRbac.isCallerAdvisor(admin, ctx),
+    isDriver: async (ctx) => authRbac.isCallerDriver(admin, ctx),
+    syncClaims: (uid) => authRbac.syncUserClaims(admin, uid),
+    writeAuditLog: (entry) => authRbac.writeSecurityAuditLog(admin.firestore(), entry, {
+      now: () => Date.now(),
+      serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+    }),
     alert: (subject, rows) => require("./notification-service").sendAdminEmail(subject, rows, null),
   };
 }
@@ -1947,6 +2006,24 @@ exports.adminEditInternalBooking            = internalBookingCallable(internalBo
 exports.adminRecordInternalPaymentAdjustment = internalBookingCallable(internalBooking.handleRecordInternalPaymentAdjustment);
 exports.adminGetBookingDetail               = internalBookingCallable(internalBooking.handleGetBookingDetail);
 exports.adminGetInternalBookingDashboard    = internalBookingCallable(internalBooking.handleGetInternalBookingDashboard);
+
+exports.adminManageRoles = functions.region("asia-south1").https.onCall(async (data, context) => {
+  try {
+    return await authRbac.handleManageRoles(data, context, {
+      admin,
+      db: admin.firestore(),
+      auth: admin.auth(),
+      now: () => Date.now(),
+      serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+    });
+  } catch (err) {
+    if (err instanceof authRbac.RbacError) {
+      throw new functions.https.HttpsError(err.code, err.publicMessage);
+    }
+    functions.logger.error("rbac_manage_error", { message: String(err && err.message).slice(0, 120) });
+    throw new functions.https.HttpsError("internal", "Role management operation failed.");
+  }
+});
 
 // Idempotency helpers export for testing & validation
 exports._idempotency = {
