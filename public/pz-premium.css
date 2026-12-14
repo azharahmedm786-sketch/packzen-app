@@ -668,13 +668,22 @@ html[data-theme="dark"] body, body.dark, body.dark-mode { background: #fff !impo
 }
 .pz-work-thumb {
   margin: 0;
-  background: #FFFFFF;
+  background: linear-gradient(135deg, #E8F1EE 0%, #F7FAF9 52%, #E7EEF3 100%);
   aspect-ratio: 11 / 12;
   display: grid;
   place-items: center;
   padding: 10px 10px 4px;
   border-bottom: 1px solid rgba(11, 45, 82, 0.08);
   overflow: clip;
+}
+.pz-work-thumb picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 12px;
+  background:
+    radial-gradient(ellipse at 50% 38%, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0) 58%),
+    linear-gradient(135deg, #E8F1EE 0%, #F7FAF9 52%, #E7EEF3 100%);
 }
 .pz-work-thumb img {
   display: block;
