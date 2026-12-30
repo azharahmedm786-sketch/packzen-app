@@ -907,6 +907,9 @@ document.addEventListener("DOMContentLoaded", () => {
         advisorUser = null;
         const shell = document.getElementById("shell");
         if (shell) shell.innerHTML = "";
+        if (auth && typeof auth.signOut === "function") auth.signOut().catch(() => {});
+        const lw = document.getElementById("loginWrap");
+        if (lw) lw.style.display = "flex";
       }
     });
   });

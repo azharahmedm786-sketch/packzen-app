@@ -49,8 +49,31 @@ async function resolveCustomer(admin, { name, phone, email }, staffUid) {
     let link = null; try { link = await admin.auth().generatePasswordResetLink(email); } catch (e) { link = null; }
     return { customerUid: u.uid, accountCreated: true, setPasswordLink: link };
   }
-  const byPhone = await db.collection("users").where("phone", "==", phone).limit(3).get();
-  const cust = byPhone.docs.find((x) => ((x.data() || {}).role || "customer") === "customer");
+  const ten = String(phone || "").replace(/\D/g, "").replace(/^(91|0)(?=\d{10}$)/, "");
+  if (!ten) return { customerUid: null, accountCreated: false, setPasswordLink: null };
+  const e164 = "+91" + ten;
+  // Check authoritative phoneIndex reservation first (verified Phone Auth users store +91).
+  if (typeof db.collection("phoneIndex").doc === "function") {
+    try {
+      const idxSnap = await db.collection("phoneIndex").doc(e164).get();
+      if (idxSnap && idxSnap.exists) {
+        const idxData = idxSnap.data() || {};
+        if (idxData.status === "active" && idxData.uid) {
+          const ud = await db.collection("users").doc(idxData.uid).get();
+          const role = ud && ud.exists ? ((ud.data() || {}).role || "customer") : "customer";
+          if (role === "customer") {
+            return { customerUid: idxData.uid, accountCreated: false, setPasswordLink: null };
+          }
+        }
+      }
+    } catch (_) {}
+  }
+  const byPhone = await db.collection("users").where("phone", "==", ten).limit(3).get();
+  let cust = (byPhone.docs || []).find((x) => ((x.data() || {}).role || "customer") === "customer");
+  if (!cust) {
+    const byE164 = await db.collection("users").where("phone", "==", e164).limit(3).get();
+    cust = (byE164.docs || []).find((x) => ((x.data() || {}).role || "customer") === "customer");
+  }
   return { customerUid: cust ? cust.id : null, accountCreated: false, setPasswordLink: null };
 }
 

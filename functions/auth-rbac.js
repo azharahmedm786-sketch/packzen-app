@@ -106,6 +106,17 @@ async function readPartnerDoc(db, uid) {
   }
 }
 
+function isPartnerRecordActive(partnerData) {
+  if (!partnerData || typeof partnerData !== "object") return false;
+  const pStatus = String(partnerData.partnerStatus || "active").toLowerCase();
+  return (
+    partnerData.verificationStatus === "approved" &&
+    partnerData.active !== false &&
+    partnerData.partnerAccessRevoked !== true &&
+    !["suspended", "inactive", "rejected", "revoked"].includes(pStatus)
+  );
+}
+
 /**
  * Resolve trusted identity, role, and active-account status for a callable/HTTP context.
  */
@@ -153,19 +164,20 @@ async function resolveCallerIdentity(adminOrDb, context, opts = {}) {
     }
   }
 
+  // B-02 Option A: partner capability is a SEPARATE server-minted custom claim (`partnerApproved === true`),
+  // independent from `token.role` so approved partner+drivers retain both capabilities while driver-only
+  // accounts never gain partner access. Never trust client-provided roles or stale Firestore docs alone.
+  const hasPartnerCapabilityClaim = token.partnerApproved === true;
   let partnerActive = false;
   let partnerDoc = null;
-  const driverClaimOnly = claimRole === "driver";
-  if (!suspended && !driverClaimOnly && (claimRole === "partner" || userData.role === "partner" || opts.checkPartner)) {
+  if (!suspended && (hasPartnerCapabilityClaim || claimRole === "partner" || userData.role === "partner" || opts.checkPartner)) {
     const pRes = await readPartnerDoc(db, uid);
     if (pRes.exists && pRes.data) {
       partnerDoc = pRes.data;
-      const pStatus = String(partnerDoc.partnerStatus || "active").toLowerCase();
       partnerActive =
-        partnerDoc.verificationStatus === "approved" &&
-        partnerDoc.active !== false &&
-        partnerDoc.partnerAccessRevoked !== true &&
-        !["suspended", "inactive", "rejected", "revoked"].includes(pStatus);
+        hasPartnerCapabilityClaim &&
+        userData.partnerAccessRevoked !== true &&
+        isPartnerRecordActive(partnerDoc);
     }
   }
 
@@ -229,6 +241,8 @@ async function resolveCallerIdentity(adminOrDb, context, opts = {}) {
     driverActive,
     driverStatus,
     partnerActive,
+    partnerApproved: hasPartnerCapabilityClaim,
+    isDualPartnerDriver: isDriver && isPartner,
     accountStatus: suspended
       ? String(userData.accountStatus || token.accountStatus || "suspended")
       : "active",
@@ -337,6 +351,12 @@ async function syncUserClaims(adminOrDeps, uid) {
     (partnerRes.exists && ["suspended", "inactive"].includes(String(partnerData.partnerStatus || "").toLowerCase()) && userData.role !== "admin") ||
     (dpRes.exists && dpData.status === "suspended");
 
+  const partnerApproved =
+    !suspended &&
+    partnerRes.exists &&
+    userData.partnerAccessRevoked !== true &&
+    isPartnerRecordActive(partnerData);
+
   let role = "customer";
   if (emailVerified && isOwnerEmail(email)) {
     role = "super_admin";
@@ -347,7 +367,7 @@ async function syncUserClaims(adminOrDeps, uid) {
     role = userData.role;
   } else if (userData.role === "driver") {
     role = "driver";
-  } else if (partnerRes.exists && partnerData.verificationStatus === "approved" && partnerData.partnerAccessRevoked !== true && !["suspended", "inactive", "rejected", "revoked"].includes(String(partnerData.partnerStatus || "active").toLowerCase())) {
+  } else if (partnerApproved) {
     role = "partner";
   } else if (userData.role === "staff_disabled") {
     role = userData.previousRole || "advisor";
@@ -355,13 +375,17 @@ async function syncUserClaims(adminOrDeps, uid) {
     role = "customer";
   }
 
+  const existingClaims = (authUser && authUser.customClaims && typeof authUser.customClaims === "object" && !Array.isArray(authUser.customClaims))
+    ? authUser.customClaims
+    : {};
   const accountStatus = suspended ? "suspended" : "active";
-  const claims = {
+  const claims = Object.assign({}, existingClaims, {
     role,
+    partnerApproved,
     accountStatus,
     suspended,
-    claimVersion: 2,
-  };
+    claimVersion: 3,
+  });
 
   await auth.setCustomUserClaims(uid, claims);
   return { synced: true, claims };
@@ -403,6 +427,8 @@ async function handleManageRoles(data, context, deps) {
       isAdvisor: caller.isAdvisor,
       isDriver: caller.isDriver,
       isPartner: caller.isPartner,
+      partnerApproved: caller.partnerApproved,
+      isDualPartnerDriver: caller.isDualPartnerDriver,
       emailVerified: caller.emailVerified,
       claims: caller.claims,
     };
@@ -661,6 +687,7 @@ module.exports = {
   RbacError,
   isOwnerEmail,
   isRecordSuspended,
+  isPartnerRecordActive,
   resolveCallerIdentity,
   isCallerSuperAdmin,
   isCallerAdmin,

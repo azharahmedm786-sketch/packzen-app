@@ -79,6 +79,13 @@
         var provider = new firebase.appCheck.ReCaptchaV3Provider(appCheckKey);
         firebase.appCheck().activate(provider, /* isTokenAutoRefreshEnabled */ true);
         console.log("✅ App Check activated in monitoring mode (reCAPTCHA v3)");
+      } else if (!appCheckKey) {
+        var pzEnv = (window.PackZenEnv && typeof window.PackZenEnv.getEnvironment === "function")
+          ? window.PackZenEnv.getEnvironment()
+          : "";
+        if (pzEnv === "production" || pzEnv === "staging") {
+          console.warn("⚠️ App Check is inactive: appCheckRecaptchaV3SiteKey is not configured for " + pzEnv + ".");
+        }
       }
     } catch (err) {
       console.warn("⚠️ App Check initialization skipped or failed:", err);
@@ -138,6 +145,9 @@
         var isAdmin = !suspended && (isSuperAdmin || (emailVerified && claimRole === "admin"));
         var isAdvisor = !suspended && (isAdmin || ["advisor", "manager"].includes(claimRole) || (!claimRole && ["advisor", "manager"].includes(docRole)));
         var isDriver = !suspended && (claimRole === "driver" || (!claimRole && docRole === "driver"));
+        // B-02 Option A: partner capability requires server-minted partnerApproved custom claim
+        var hasPartnerClaim = claims.partnerApproved === true;
+        var isPartner = !suspended && hasPartnerClaim;
         var role = suspended ? "suspended"
           : (isSuperAdmin ? "super_admin"
           : (isAdmin ? "admin"
@@ -156,18 +166,76 @@
           isSuperAdmin: isSuperAdmin,
           isAdmin: isAdmin,
           isAdvisor: isAdvisor,
-          isDriver: isDriver
+          isDriver: isDriver,
+          isPartner: isPartner,
+          partnerApproved: hasPartnerClaim,
+          isDualPartnerDriver: isDriver && isPartner
         };
       },
-      async checkAndSyncClaims() {
-        if (!auth || !auth.currentUser || !functionsRef) return null;
+      _claimSyncInFlight: null,
+      _claimSyncAttempted: {},
+      async ensureClaimsSynced(opts) {
+        if (!auth || !auth.currentUser) return { ok: false, skipped: "signed_out" };
+        var u = auth.currentUser;
+        var uid = u.uid;
+        var storageKey = "pz_csync_v3_" + uid;
         try {
-          var res = await functionsRef.httpsCallable("adminManageRoles")({ op: "syncMyClaims" });
-          await auth.currentUser.getIdTokenResult(true);
-          return res && res.data ? res.data : null;
-        } catch (_) {
-          return null;
+          // 1. Check current cached JWT without forcing a network refresh first
+          var curRes = await u.getIdTokenResult(false);
+          var curClaims = (curRes && curRes.claims) || {};
+          if (curClaims.suspended === true || ["suspended", "revoked", "disabled", "inactive"].includes(String(curClaims.accountStatus || "").toLowerCase())) {
+            await this.safeSignOut("Your account has been suspended. Please contact support.");
+            return { ok: false, suspended: true, claims: curClaims };
+          }
+          if (Number(curClaims.claimVersion || 0) >= 3 && typeof curClaims.partnerApproved === "boolean") {
+            return { ok: true, refreshed: false, claims: curClaims };
+          }
+          // 2. Avoid refresh loops: attempt server claim sync at most once per UID per session
+          var already = !!this._claimSyncAttempted[uid];
+          try { if (!already && window.sessionStorage && sessionStorage.getItem(storageKey) === "1") already = true; } catch (_) {}
+          if (already && !(opts && opts.force)) {
+            return { ok: false, skipped: "already_attempted", claims: curClaims };
+          }
+          if (!functionsRef) {
+            return { ok: false, skipped: "functions_unavailable", claims: curClaims };
+          }
+          if (this._claimSyncInFlight) return await this._claimSyncInFlight;
+          this._claimSyncAttempted[uid] = true;
+          try { if (window.sessionStorage) sessionStorage.setItem(storageKey, "1"); } catch (_) {}
+          var selfRef = this;
+          this._claimSyncInFlight = (async function () {
+            try {
+              var res = await functionsRef.httpsCallable("adminManageRoles")({ op: "syncMyClaims" });
+              var refreshed = await u.getIdTokenResult(true);
+              var nextClaims = (refreshed && refreshed.claims) || (res && res.data && res.data.claims) || {};
+              if (nextClaims.suspended === true) {
+                await selfRef.safeSignOut("Your account has been suspended. Please contact support.");
+                return { ok: false, suspended: true, refreshed: true, claims: nextClaims };
+              }
+              return { ok: true, refreshed: true, claims: nextClaims };
+            } catch (err) {
+              var code = err && err.code || "";
+              if (code === "auth/user-disabled" || code === "auth/user-token-expired" || code === "auth/id-token-revoked" || code === "permission-denied" || code === "functions/permission-denied") {
+                await selfRef.safeSignOut("Your session expired or access was suspended. Please sign in again.");
+                return { ok: false, signedOut: true, error: code };
+              }
+              return { ok: false, error: code || "sync_failed", claims: curClaims };
+            } finally {
+              selfRef._claimSyncInFlight = null;
+            }
+          })();
+          return await this._claimSyncInFlight;
+        } catch (err) {
+          var topCode = err && err.code || "";
+          if (topCode === "auth/user-disabled" || topCode === "auth/user-token-expired" || topCode === "auth/id-token-revoked") {
+            await this.safeSignOut("Your session expired. Please sign in again.");
+            return { ok: false, signedOut: true, error: topCode };
+          }
+          return { ok: false, error: topCode || "token_read_failed" };
         }
+      },
+      async checkAndSyncClaims() {
+        return this.ensureClaimsSynced({ force: true });
       },
       async safeSignOut(msg) {
         try { if (auth) await auth.signOut(); } catch (_) {}

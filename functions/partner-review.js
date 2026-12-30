@@ -57,7 +57,14 @@ async function handleReview(data, context, deps) {
       : null;
     if (ud.role && !["partner", "driver", "customer"].includes(ud.role)) return { error: ["failed-precondition", "This account has a staff role and can't be a partner."] };
     if (decision === "reject") {
-      tx.update(pRef, { verificationStatus: "rejected", rejectionReason: reason, reviewedBy: caller, reviewedAt: deps.serverTimestamp() });
+      tx.update(pRef, {
+        verificationStatus: "rejected",
+        partnerStatus: "rejected",
+        partnerAccessRevoked: true,
+        rejectionReason: reason,
+        reviewedBy: caller,
+        reviewedAt: deps.serverTimestamp()
+      });
       return { pd, approved: false };
     }
     const profile = profileFromApplication(Object.assign({ uid }, pd));
@@ -66,7 +73,14 @@ async function handleReview(data, context, deps) {
     catch (e) { return { error: ["failed-precondition", "This application has invalid details (" + String(e && e.message || "profile").slice(0, 80) + "). Edit the partner's details and approve again."] }; }
     const assignedId = pd.partnerId || (counterState ? counterState.partnerId : null);
     const assignedRef = pd.referralCode || assignedId || null;
-    const pUpdate = { verificationStatus: "approved", partnerStatus: "active", rejectionReason: null, reviewedBy: caller, reviewedAt: deps.serverTimestamp() };
+    const pUpdate = {
+      verificationStatus: "approved",
+      partnerStatus: "active",
+      partnerAccessRevoked: false,
+      rejectionReason: null,
+      reviewedBy: caller,
+      reviewedAt: deps.serverTimestamp()
+    };
     if (assignedId) {
       pUpdate.partnerId = assignedId;
       pUpdate.referralCode = assignedRef;
@@ -88,8 +102,13 @@ async function handleReview(data, context, deps) {
     return { pd, approved: true, profile, partnerId: assignedId };
   });
   if (out.error) throw new ReviewError(out.error[0], out.error[1]);
-  if (out.approved && typeof deps.syncClaims === "function") {
+  // B-02 Option A: Always re-sync custom claims on BOTH approve (grants partnerApproved:true alongside driver role)
+  // and reject (revokes partnerApproved:false + revokes refresh tokens so stale capability dies immediately).
+  if (typeof deps.syncClaims === "function") {
     await deps.syncClaims(uid).catch(() => {});
+  }
+  if (!out.approved && typeof deps.revokeRefreshTokens === "function") {
+    await deps.revokeRefreshTokens(uid).catch(() => {});
   }
   if (typeof deps.writeAuditLog === "function") {
     await deps.writeAuditLog({

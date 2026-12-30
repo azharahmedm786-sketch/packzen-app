@@ -61,34 +61,69 @@ exports.syncOAuthUserProfile = functions
     }
 
     // Case 2 — no doc at this UID yet. Look for a pre-existing profile with
-    // the same (Firebase-verified) email — e.g. someone who signed up with
+    // the same Firebase-verified email — e.g. someone who signed up with
     // a password and is now using "Continue with Google" for the first
-    // time. Safe here because this is an Admin SDK read in a trusted
-    // server context, not a client-side collection query.
+    // time. Require BOTH Auth record and token email_verified === true so an
+    // unverified OAuth claim can never hijack an existing customer profile.
     const email = userRecord.email;
-    if (email) {
+    const isEmailVerified = userRecord.emailVerified === true
+      && context.auth.token
+      && context.auth.token.email_verified === true;
+    const providers = Array.isArray(userRecord.providerData)
+      ? userRecord.providerData.map((p) => p && p.providerId).filter(Boolean)
+      : [signInProvider];
+    if (email && isEmailVerified) {
       const emailSnap = await db.collection("users").where("email", "==", email).limit(1).get();
       if (!emailSnap.empty) {
-        const existingData = emailSnap.docs[0].data();
+        const existingData = emailSnap.docs[0].data() || {};
         const oldDocId = emailSnap.docs[0].id;
+        if (authRbac.isRecordSuspended(existingData, {})) {
+          throw new functions.https.HttpsError("permission-denied", "Your account is suspended. Contact support.");
+        }
         const role = existingData.role || "customer";
         if (role !== "customer") return { role }; // do NOT migrate/delete a driver, admin, advisor, or partner doc
-        await userRef.set({
+        const migrated = {
           ...existingData,
+          email,
+          emailVerified: true,
+          phoneVerified: !!(userRecord.phoneNumber && (!existingData.phone || String(existingData.phone).replace(/\D/g, "").slice(-10) === String(userRecord.phoneNumber).replace(/\D/g, "").slice(-10))),
+          authProviders: providers,
           loginMethod: providerName,
           [`${providerName}Linked`]: true,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp()
-        });
-        if (oldDocId !== uid) await db.collection("users").doc(oldDocId).delete().catch(() => {});
+          migratedFromUid: oldDocId !== uid ? oldDocId : (existingData.migratedFromUid || null),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          lastLoginAt: admin.firestore.FieldValue.serverTimestamp()
+        };
+        const oldRef = db.collection("users").doc(oldDocId);
+        if (typeof db.runTransaction === "function" && oldDocId !== uid) {
+          await db.runTransaction(async (tx) => {
+            const freshOld = await tx.get(oldRef);
+            if (!freshOld.exists) {
+              tx.set(userRef, migrated);
+              return;
+            }
+            const fd = freshOld.data() || {};
+            if (authRbac.isRecordSuspended(fd, {})) {
+              throw new functions.https.HttpsError("permission-denied", "Your account is suspended. Contact support.");
+            }
+            if ((fd.role || "customer") !== "customer") return;
+            tx.set(userRef, migrated);
+            tx.delete(oldRef);
+          });
+        } else {
+          await userRef.set(migrated);
+          if (oldDocId !== uid) {
+            await oldRef.delete().catch((err) => {
+              functions.logger.warn("oauth_migration_old_doc_delete_failed", { oldDocId, uid, error: err && err.message });
+            });
+          }
+        }
         return { role };
       }
     }
 
     // Case 3 — brand new user, create a fresh customer profile.
     const refCode = uid.slice(0, 8).toUpperCase();
-    const providers = Array.isArray(userRecord.providerData)
-      ? userRecord.providerData.map((p) => p && p.providerId).filter(Boolean)
-      : [signInProvider];
     await userRef.set({
       name: userRecord.displayName || (email ? email.split("@")[0] : "PackZen User"),
       email: email || "",

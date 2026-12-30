@@ -901,8 +901,16 @@ async function handleEditInternalBooking(data, context, deps) {
       track("commissionAmount", nextCommissionAmount);
     }
 
-    // Recompute balanceDue preserving immutable payments[]
-    const paidSum = computePaidSummary(cur.payments || [{ amount: cur.paid || 0, signedAmount: cur.paid || 0 }], nextFinalAgreed);
+    // Recompute balanceDue preserving immutable payments[] AND any external balance collections recorded outside payments[]
+    const recordedPayments = Array.isArray(cur.payments) && cur.payments.length > 0
+      ? cur.payments.slice()
+      : (roundMoney(cur.paid) > 0 ? [{ amount: roundMoney(cur.paid), signedAmount: roundMoney(cur.paid) }] : []);
+    const recordedPaidSum = computePaidSummary(recordedPayments, nextFinalAgreed).paid;
+    const externalPaidDelta = Math.max(0, roundMoney(cur.paid) - recordedPaidSum);
+    if (externalPaidDelta > 0) {
+      recordedPayments.push({ txId: "external_balance_preserved", kind: "external_balance", amount: externalPaidDelta, signedAmount: externalPaidDelta });
+    }
+    const paidSum = computePaidSummary(recordedPayments, nextFinalAgreed);
     const nextPaid = paidSum.paid;
     patch.paid = nextPaid;
     patch.balanceDue = paidSum.balanceDue;
@@ -1136,12 +1144,26 @@ async function handleRecordInternalPaymentAdjustment(data, context, deps) {
     if (!bSnap.exists) throw new InternalBookingError("not-found", "Booking not found.");
     const cur = bSnap.data() || {};
 
-    // Preserve legacy single `paid` baseline if `payments` array wasn't initialized yet
+    // Preserve legacy single `paid` baseline and any external balance collections recorded outside `payments[]`
     const existingPayments = Array.isArray(cur.payments) && cur.payments.length
       ? cur.payments.slice()
       : (roundMoney(cur.paid) > 0
         ? [{ txId: "legacy_initial", kind: "initial", amount: roundMoney(cur.paid), signedAmount: roundMoney(cur.paid), paymentMethod: cur.paymentMethod || "unknown", paymentReference: cur.paymentReference || "", note: "Baseline recorded amount", recordedAtMs: cur.bookingTimestampMs || nowMs }]
         : []);
+    const recordedSoFar = computePaidSummary(existingPayments, roundMoney(cur.finalAgreedAmount ?? cur.total ?? 0)).paid;
+    const externalDelta = Math.max(0, roundMoney(cur.paid) - recordedSoFar);
+    if (externalDelta > 0) {
+      existingPayments.push({
+        txId: "external_balance_" + nowMs,
+        kind: "external_balance",
+        amount: externalDelta,
+        signedAmount: externalDelta,
+        paymentMethod: cur.paymentMethod || "balance_collection",
+        paymentReference: cur.balancePaymentId || "",
+        note: "Preserved balance collection recorded outside internal ledger",
+        recordedAtMs: nowMs
+      });
+    }
 
     if (requestId && existingPayments.some((p) => p.requestId && p.requestId === requestId)) {
       const curPaidSummary = computePaidSummary(existingPayments, roundMoney(cur.finalAgreedAmount ?? cur.total ?? 0));

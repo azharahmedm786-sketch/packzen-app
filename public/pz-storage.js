@@ -78,7 +78,10 @@
     var auth = window._firebase && window._firebase.auth ? window._firebase.auth : (window.firebase && window.firebase.auth ? window.firebase.auth() : null);
     var bucket = (window.ENV && window.ENV.FIREBASE_CONFIG && window.ENV.FIREBASE_CONFIG.storageBucket) ||
       (st && st.app && st.app.options && st.app.options.storageBucket) ||
-      "packzen-e7539.firebasestorage.app";
+      "";
+    if (!bucket) {
+      throw new Error("Storage bucket is not configured for the active Firebase app.");
+    }
 
     if (auth && auth.currentUser) {
       var idToken = await auth.currentUser.getIdToken();

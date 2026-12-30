@@ -70,21 +70,32 @@
     if (el) el.innerHTML = "";
   }
 
-  function getRecaptchaVerifier(auth) {
+  function getRecaptchaVerifier(authOrApp) {
     if (!window.firebase || !window.firebase.auth || !window.firebase.auth.RecaptchaVerifier) {
       throw new Error("Firebase Phone Auth SDK is not loaded on this page.");
     }
     clearRecaptcha();
+    var dlg = document.getElementById(MODAL_ID);
+    var host = (dlg && dlg.open) ? dlg : document.body;
     var container = document.getElementById(RECAPTCHA_CONTAINER_ID);
     if (!container) {
       container = document.createElement("div");
       container.id = RECAPTCHA_CONTAINER_ID;
       container.style.cssText = "position:fixed;bottom:0;left:0;z-index:-1;";
-      document.body.appendChild(container);
     }
-    _recaptchaVerifier = new window.firebase.auth.RecaptchaVerifier(RECAPTCHA_CONTAINER_ID, {
-      size: "invisible",
-    }, auth);
+    if (container.parentNode !== host) {
+      host.appendChild(container);
+    }
+    // Firebase v9 compat RecaptchaVerifier takes an App instance as its optional
+    // 3rd argument (NOT Auth — passing Auth lacks .options.apiKey and throws auth/invalid-api-key).
+    var app = (authOrApp && authOrApp.options)
+      ? authOrApp
+      : ((authOrApp && authOrApp.app) ||
+         (window._firebase && window._firebase.app) ||
+         (typeof window.firebase.app === "function" ? window.firebase.app() : undefined));
+    _recaptchaVerifier = app
+      ? new window.firebase.auth.RecaptchaVerifier(RECAPTCHA_CONTAINER_ID, { size: "invisible" }, app)
+      : new window.firebase.auth.RecaptchaVerifier(RECAPTCHA_CONTAINER_ID, { size: "invisible" });
     return _recaptchaVerifier;
   }
 
@@ -269,6 +280,7 @@
 
     dlg.addEventListener("close", function () {
       stopWebOtp();
+      clearRecaptcha();
       if (_pendingResolve) {
         var r = _pendingResolve;
         _pendingResolve = null;

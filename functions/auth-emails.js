@@ -154,6 +154,8 @@ exports.sendSignupOtpBrevo = functions
     ], functions.logger);
     if (!rl.ok) throw new functions.https.HttpsError("resource-exhausted", "Too many requests. Please try again later.");
 
+    await enforceRateLimit("signup_otp", email);
+
     try {
       await admin.auth().getUserByEmail(email);
       throw new functions.https.HttpsError("already-exists", "auth/email-already-in-use");
@@ -163,12 +165,12 @@ exports.sendSignupOtpBrevo = functions
 
     if (phone) {
       const phoneSnap = await admin.firestore().collection("phoneIndex").doc("+91" + phone).get();
-      if (phoneSnap.exists) throw new functions.https.HttpsError("already-exists", "auth/phone-already-in-use");
+      if (phoneSnap.exists && phoneSnap.data() && phoneSnap.data().status === "active") {
+        throw new functions.https.HttpsError("already-exists", "auth/phone-already-in-use");
+      }
     }
 
-    await enforceRateLimit("signup_otp", email);
-
-    const otp = String(crypto.randomInt(100000, 999999));
+    const otp = String(crypto.randomInt(100000, 1000000));
     await admin.firestore().collection("signupOtps").doc(email).set({
       otp, expiresAt: Date.now() + OTP_EXPIRY_MS, attempts: 0, createdAt: Date.now()
     });
@@ -277,7 +279,9 @@ exports.verifySignupOtpBrevo = functions
     // Step 4 — Firestore profile + finalize phone reservation.
     try {
       const refCode = userRecord.uid.slice(0, 8).toUpperCase();
-      await phoneRef.set({ status: "active", uid: userRecord.uid, phone: phoneKey }, { merge: true });
+      // Keep status 'unverified' until Firebase Phone Auth OTP verifies ownership via syncCustomerProfile.
+      // Prevents unverified email signups from squatting phoneIndex and locking out the real phone owner.
+      await phoneRef.set({ status: "unverified", phoneVerified: false, uid: userRecord.uid, phone: phoneKey }, { merge: true });
       await db.collection("users").doc(userRecord.uid).set({
         firstName, lastName, name: fullName, email, phone: phoneKey,
         role: "customer", phoneVerified: false, emailVerified: true,
