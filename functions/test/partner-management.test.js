@@ -150,7 +150,7 @@ function createMockDb(seed = {}) {
     })
   });
   const adminCtx = { auth: { uid: "admin_1", token: { email: "azharahmedm786@gmail.com" } } };
-  const partnerCtx = (uid) => ({ auth: { uid, token: { email: "partner@test.in" } } });
+  const partnerCtx = (uid, extra = {}) => ({ auth: { uid, token: Object.assign({ email: "partner@test.in", partnerApproved: true }, extra) } });
 
   // 1. Permission check
   await assert.rejects(

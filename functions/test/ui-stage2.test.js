@@ -113,6 +113,20 @@ test("no broken internal page links; third-party scripts pinned to exact version
   }
 });
 
+test("homepage loading performance: non-blocking head assets, deferred scripts, lazy payment/PDF/lightbox", () => {
+  const idx = read("index.html");
+  const scriptSrc = read("script.js");
+  assert.ok(/lucide@1\.52\.0\/dist\/umd\/lucide\.js[^>]*defer/.test(idx), "lucide script in index.html must be deferred");
+  assert.ok(/Bricolage\+Grotesque[^>]*media="print"\s+onload="this\.media='all'"/.test(idx), "Google Font stylesheet in index.html must load non-blockingly");
+  assert.ok(!/<script[^>]+packzen-config\.azharahmedm786\.workers\.dev/.test(idx), "blocking workers.dev script must not remain in index.html");
+  assert.ok(!/<script[^>]+checkout\.razorpay\.com/.test(idx), "Razorpay checkout.js must load on demand, not eagerly on homepage");
+  assert.ok(!/<script[^>]+jspdf\.umd\.min\.js/.test(idx), "jsPDF must load on demand, not eagerly on homepage");
+  assert.ok(/id="pzLbImg"[^>]*loading="lazy"/.test(idx), "hidden lightbox image must use lazy loading");
+  assert.ok(/script\.js\?v=\d+" defer/.test(idx), "script.js must be deferred on index.html");
+  assert.ok(scriptSrc.includes("function _ensureRazorpayLoaded()"), "script.js must provide lazy _ensureRazorpayLoaded()");
+  assert.ok(scriptSrc.includes("function _ensureJsPdfLoaded()"), "script.js must provide lazy _ensureJsPdfLoaded()");
+});
+
 (async () => {
   let pass = 0, fail = 0;
   for (const t of tests) { try { await t.f(); pass++; console.log("  PASS  " + t.n); } catch (e) { fail++; console.log("  FAIL  " + t.n + "\n        " + (e && e.message)); } }

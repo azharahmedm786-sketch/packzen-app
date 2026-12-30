@@ -103,8 +103,24 @@ test("UI: Pay balance button on active bookings with a balance; page never sends
   const s = fs.readFileSync(path.join(ROOT, "public/script.js"), "utf8");
   assert.ok(s.includes('data-action="paybalance"') && s.includes("payBalanceOnline(id, this)"));
   const fn = s.slice(s.indexOf("async function payBalanceOnline"), s.indexOf("function loadUserAddresses"));
-  assert.ok(fn.includes('httpsCallable("createBalanceOrder")({ bookingId })') && !/amount\s*:\s*(?!o\.amount)/.test(fn.replace("amount: o.amount", "")));
+  assert.ok(/httpsCallable\("createBalanceOrder"\)\(\{\s*bookingId(?:\s*,\s*requestId:\s*[A-Za-z0-9_]+)?\s*\}\)/.test(fn) && !/amount\s*:\s*(?!o\.amount)/.test(fn.replace("amount: o.amount", "")));
   assert.ok(fs.readFileSync(path.join(ROOT, "public/catalog-public.js"), "utf8").includes('" / " + unitLabel(item)'), "₹429 / AC labels");
+});
+
+test("C-03/C-05: balanceOrderLocks rejects payloadHash mismatch; verify enforces suspension and rateLimit", async () => {
+  const e = env();
+  e.db.col("users").custA = { role: "customer", accountStatus: "active" };
+  const o = await bp.handleCreateBalanceOrder({ bookingId: "bkA0000001", requestId: "req_bal_00000001" }, ctx("custA"), e.deps);
+  const dup = await bp.handleCreateBalanceOrder({ bookingId: "bkA0000001", requestId: "req_bal_00000001" }, ctx("custA"), e.deps);
+  assert.strictEqual(dup.duplicate, true);
+  assert.strictEqual(dup.orderId, o.orderId);
+  e.db.col("bookings").bkA0000001.balanceDue = 2500;
+  await rejects(bp.handleCreateBalanceOrder({ bookingId: "bkA0000001", requestId: "req_bal_00000001" }, ctx("custA"), e.deps), "failed-precondition");
+  e.db.col("users").custA = { role: "customer", accountStatus: "suspended" };
+  await rejects(bp.handleVerifyBalancePayment({ orderId: o.orderId, paymentId: "pay_BAL0000009", signature: sign(o.orderId, "pay_BAL0000009") }, ctx("custA"), e.deps), "permission-denied");
+  e.db.col("users").custA = { role: "customer", accountStatus: "active" };
+  const rlDeps = Object.assign({}, e.deps, { rateLimit: async () => ({ ok: false }) });
+  await rejects(bp.handleVerifyBalancePayment({ orderId: o.orderId, paymentId: "pay_BAL0000009", signature: sign(o.orderId, "pay_BAL0000009") }, ctx("custA"), rlDeps), "resource-exhausted");
 });
 
 (async () => {

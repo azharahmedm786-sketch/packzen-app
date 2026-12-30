@@ -123,7 +123,7 @@ test("homepage: marketplace message, sections, Bangalore notice, design system a
   for (const id of ['id="marketplace"', 'id="how-it-works"', 'id="service-areas"', 'id="reviews"', 'id="faq"', 'id="quote"', "data-pz-marketplace"]) assert.ok(indexSrc.includes(id), id);
   assert.ok(indexSrc.includes("PackZen services are currently available in Bangalore. Moves start from Bangalore"));
   assert.ok(/pz-ui\.css\?v=\d+/.test(indexSrc));
-  assert.ok(/marketplace\.js\?v=\d+"><\/script>\s*<script src="script\.js\?v=\d+">/.test(indexSrc));
+  assert.ok(/marketplace\.js\?v=\d+"(?:\s+defer)?><\/script>\s*<script src="script\.js\?v=\d+"(?:\s+defer)?>/.test(indexSrc));
   assert.ok(/booking-format\.js\?v=1/.test(indexSrc) && /payment-state\.js\?v=1/.test(indexSrc));
   assert.ok(/<title>PackZen Bangalore \| Packers &amp; Movers, AC, Fridge &amp; Washing Machine Services<\/title>|<title>PackZen Bangalore \| Packers & Movers, AC, Fridge & Washing Machine Services<\/title>/.test(indexSrc));
 });

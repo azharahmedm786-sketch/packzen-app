@@ -222,5 +222,65 @@ async function rejects(fn, re, label) {
   );
   ok("driver-only account cannot access partner authorization while partner record remains intact");
 
+  // 8. Regression: pz-customer-auth.js RecaptchaVerifier compat constructor passes App (never Auth)
+  const fs = require("fs");
+  const path = require("path");
+  const vm = require("vm");
+  const authClientSrc = fs.readFileSync(path.join(__dirname, "..", "..", "public", "pz-customer-auth.js"), "utf8");
+  const fakeContainer = { id: "pz-customer-recaptcha-container", style: { cssText: "" }, innerHTML: "", parentNode: null };
+  const fakeBody = { children: [], appendChild(n) { n.parentNode = this; this.children.push(n); } };
+  let verifierThirdArg = null;
+  let sentPhoneToFirebase = null;
+  const fakeApp = { name: "[DEFAULT]", options: { apiKey: "AIzaSyB0MOxDmwKGsgXgHe6wssaX9A9AG3aoDYY" } };
+  const fakeAuth = {
+    app: fakeApp,
+    currentUser: null,
+    async signInWithPhoneNumber(e164, verifier) {
+      sentPhoneToFirebase = e164;
+      assert.ok(verifier && verifier.type === "recaptcha");
+      return { async confirm() { return { user: { uid: "u_phone", phoneNumber: e164 } }; } };
+    },
+  };
+  fakeApp.auth = () => fakeAuth;
+  class CompatRecaptchaVerifier {
+    constructor(containerId, opts, app = fakeApp) {
+      verifierThirdArg = app;
+      if (!app || !app.options || !app.options.apiKey) {
+        const err = new Error("Firebase: Error (auth/invalid-api-key).");
+        err.code = "auth/invalid-api-key";
+        throw err;
+      }
+      this.type = "recaptcha";
+      this.containerId = containerId;
+      this.opts = opts;
+    }
+    clear() {}
+  }
+  const sandbox = {
+    document: {
+      body: fakeBody,
+      getElementById(id) { return id === fakeContainer.id ? fakeContainer : null; },
+      createElement() { return fakeContainer; },
+      dispatchEvent() {},
+      addEventListener() {},
+    },
+    CustomEvent: function CustomEvent(t, init) { this.type = t; this.detail = init && init.detail; },
+    navigator: {},
+    _firebase: { app: fakeApp, auth: fakeAuth, functions: null },
+    firebase: {
+      app: () => fakeApp,
+      auth: Object.assign(() => fakeAuth, { RecaptchaVerifier: CompatRecaptchaVerifier }),
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(authClientSrc, sandbox);
+  const otpRes = await sandbox.PackZenCustomerAuth.sendPhoneOtp("9876543210");
+  assert.strictEqual(otpRes.mode, "signin");
+  assert.strictEqual(otpRes.phone, "+919876543210");
+  assert.strictEqual(sentPhoneToFirebase, "+919876543210");
+  assert.strictEqual(verifierThirdArg, fakeApp, "RecaptchaVerifier must receive App (with options.apiKey), not Auth");
+  ok("pz-customer-auth sendPhoneOtp passes Firebase App to RecaptchaVerifier without auth/invalid-api-key");
+
   console.log(`\ncustomer-account: ${pass} passed, 0 failed`);
 })().catch((e) => { console.error(e); process.exit(1); });

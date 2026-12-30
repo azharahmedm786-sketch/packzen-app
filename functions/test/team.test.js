@@ -42,7 +42,7 @@ let pass = 0; const ok = (m) => { pass++; console.log("  PASS  " + m); };
 
   const rules = fs.readFileSync(path.join(__dirname, "..", "..", "firestore.rules"), "utf8");
   assert.ok(
-    /match \/leads\/\{leadId\} \{\s*allow create: if false;\s*allow read: if isAdmin\(\) \|\| isAdvisor\(\)[^;]*;\s*allow update: if isAdmin\(\) \|\| isAdvisor\(\);/.test(rules)
+    /match \/leads\/\{leadId\} \{\s*allow create: if false;\s*allow read: if isAdmin\(\) \|\| isAdvisor\(\)[^;]*;\s*allow update: if isAdmin\(\)\s*\|\|\s*\(isAdvisor\(\)\s*&& isValidAdvisorLeadUpdate\(request\.resource\.data\)\);/.test(rules)
   );
   const app = fs.readFileSync(path.join(__dirname, "..", "..", "public", "leads-app", "app.js"), "utf8");
   assert.ok(/\["admin", "manager", "advisor"\]/.test(app) && /id="sectionTeam"/.test(fs.readFileSync(path.join(__dirname, "..", "..", "public", "admin.html"), "utf8")));

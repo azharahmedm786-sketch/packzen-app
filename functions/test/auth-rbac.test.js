@@ -12,6 +12,9 @@ const workflow = require("../workflow-engine");
 const { handleCreateBalanceOrder } = require("../balance-payment");
 const { handleCreateServiceOrder } = require("../catalog-payment");
 const team = require("../team");
+const partnerMgmt = require("../partner-management");
+const partnerReview = require("../partner-review");
+const partnerKyc = require("../partner-kyc");
 
 function createMockEnv() {
   const cols = {
@@ -273,6 +276,140 @@ async function run() {
     fromStage: "confirmed", toStage: "completed", overrideReason: "Attempting bypass"
   }, { auth: { uid: "cust_victim", token: { email: "victim@example.com" } } }), "PERMISSION_DENIED");
   ok("workflow-engine rejects unprivileged account override even when token.email is set");
+
+  // 9. B-02 Option A — Separate partnerApproved capability claim vs driver role
+  // 9a. Driver-only (no approved partner doc)
+  cols.users.b02_drv = { role: "driver", email: "drv@example.com" };
+  cols.driverProfiles.b02_drv = { status: "active" };
+  authUsers.b02_drv = { uid: "b02_drv", email: "drv@example.com", emailVerified: true, disabled: false };
+  const drvSync = await authRbac.syncUserClaims({ firestore: () => db, auth: () => auth }, "b02_drv");
+  assert.strictEqual(drvSync.claims.role, "driver");
+  assert.strictEqual(drvSync.claims.partnerApproved, false);
+  assert.strictEqual(drvSync.claims.claimVersion, 3);
+  const drvRes = await authRbac.resolveCallerIdentity(db, { auth: { uid: "b02_drv", token: drvSync.claims } });
+  assert.strictEqual(drvRes.isDriver, true);
+  assert.strictEqual(drvRes.isPartner, false);
+  assert.strictEqual(drvRes.isDualPartnerDriver, false);
+  await rejects(
+    () => partnerMgmt.handleGetPartnerPortalSummary({}, { auth: { uid: "b02_drv", token: drvSync.claims } }, { db, isAdmin: async () => false }),
+    "permission-denied"
+  );
+
+  // 9b. Partner-only (approved partner, NOT driver)
+  cols.users.b02_ptr = { role: "partner", email: "ptr@example.com" };
+  cols.partners.b02_ptr = { uid: "b02_ptr", verificationStatus: "approved", partnerStatus: "active", active: true };
+  authUsers.b02_ptr = { uid: "b02_ptr", email: "ptr@example.com", emailVerified: true, disabled: false };
+  const ptrSync = await authRbac.syncUserClaims({ firestore: () => db, auth: () => auth }, "b02_ptr");
+  assert.strictEqual(ptrSync.claims.role, "partner");
+  assert.strictEqual(ptrSync.claims.partnerApproved, true);
+  const ptrRes = await authRbac.resolveCallerIdentity(db, { auth: { uid: "b02_ptr", token: ptrSync.claims } });
+  assert.strictEqual(ptrRes.isDriver, false);
+  assert.strictEqual(ptrRes.isPartner, true);
+  assert.strictEqual(ptrRes.isDualPartnerDriver, false);
+
+  // 9c. Approved partner + driver via adminReviewPartner (grants partnerApproved:true alongside role:'driver')
+  cols.users.b02_dual = { role: "partner", email: "dual@example.com" };
+  cols.partners.b02_dual = { uid: "b02_dual", ownerName: "Dual Test", ownerPhone: "+919800000099", businessType: "packers_movers", vehicleType: "tata_ace", verificationStatus: "pending" };
+  authUsers.b02_dual = { uid: "b02_dual", email: "dual@example.com", emailVerified: true, disabled: false };
+  const revApprove = await partnerReview.handleReview({ uid: "b02_dual", decision: "approve" }, ownerCtx, {
+    db,
+    isAdmin: async () => true,
+    serverTimestamp: () => "TS",
+    now: () => 1760000000000,
+    syncClaims: (uid) => authRbac.syncUserClaims({ firestore: () => db, auth: () => auth }, uid),
+    revokeRefreshTokens: (uid) => auth.revokeRefreshTokens(uid),
+    notify: async () => {},
+    logger: { info() {}, warn() {} }
+  });
+  assert.strictEqual(revApprove.approved, true);
+  assert.strictEqual(authUsers.b02_dual.customClaims.role, "driver");
+  assert.strictEqual(authUsers.b02_dual.customClaims.partnerApproved, true);
+  const dualRes = await authRbac.resolveCallerIdentity(db, { auth: { uid: "b02_dual", token: authUsers.b02_dual.customClaims } });
+  assert.strictEqual(dualRes.isDriver, true);
+  assert.strictEqual(dualRes.isPartner, true);
+  assert.strictEqual(dualRes.isDualPartnerDriver, true);
+  // Dual partner+driver can read own partner portal summary
+  const dualPortal = await partnerMgmt.handleGetPartnerPortalSummary({}, { auth: { uid: "b02_dual", token: authUsers.b02_dual.customClaims } }, { db, isAdmin: async () => false });
+  assert.strictEqual(dualPortal.found, true);
+
+  // 9d. Unapproved partner + driver (pending) -> driver stays true, partner stays false
+  cols.users.b02_unapp = { role: "driver", email: "unapp@example.com" };
+  cols.driverProfiles.b02_unapp = { status: "active" };
+  cols.partners.b02_unapp = { uid: "b02_unapp", verificationStatus: "pending", partnerStatus: "pending_review" };
+  authUsers.b02_unapp = { uid: "b02_unapp", email: "unapp@example.com", emailVerified: true, disabled: false };
+  const unappSync = await authRbac.syncUserClaims({ firestore: () => db, auth: () => auth }, "b02_unapp");
+  assert.strictEqual(unappSync.claims.role, "driver");
+  assert.strictEqual(unappSync.claims.partnerApproved, false);
+  const unappRes = await authRbac.resolveCallerIdentity(db, { auth: { uid: "b02_unapp", token: Object.assign({}, unappSync.claims, { partnerApproved: true }) } });
+  assert.strictEqual(unappRes.isDriver, true);
+  assert.strictEqual(unappRes.isPartner, false, "unapproved partner doc must fail closed even with stale claim");
+
+  // 9e. Suspended partner + driver -> both denied and refresh token revoked
+  cols.users.b02_susp = { role: "driver", email: "susp@example.com" };
+  cols.driverProfiles.b02_susp = { status: "active" };
+  cols.partners.b02_susp = { uid: "b02_susp", verificationStatus: "approved", partnerStatus: "suspended", active: true };
+  authUsers.b02_susp = { uid: "b02_susp", email: "susp@example.com", emailVerified: true, disabled: false };
+  const suspSync = await authRbac.syncUserClaims({ firestore: () => db, auth: () => auth }, "b02_susp");
+  assert.strictEqual(suspSync.claims.partnerApproved, false);
+  const b02SuspRes = await authRbac.resolveCallerIdentity(db, { auth: { uid: "b02_susp", token: { role: "driver", partnerApproved: true } } });
+  assert.strictEqual(b02SuspRes.isPartner, false);
+  await rejects(
+    () => partnerMgmt.handleGetPartnerPortalSummary({}, { auth: { uid: "b02_susp", token: { role: "driver", partnerApproved: true } } }, { db, isAdmin: async () => false }),
+    "permission-denied"
+  );
+
+  // 9f. Revoked partner capability via adminReviewPartner reject AND handleUpdatePartner
+  await partnerReview.handleReview({ uid: "b02_dual", decision: "reject", reason: "KYC document expired" }, ownerCtx, {
+    db,
+    isAdmin: async () => true,
+    serverTimestamp: () => "TS",
+    now: () => 1760000000000,
+    syncClaims: (uid) => authRbac.syncUserClaims({ firestore: () => db, auth: () => auth }, uid),
+    revokeRefreshTokens: (uid) => auth.revokeRefreshTokens(uid),
+    notify: async () => {},
+    logger: { info() {}, warn() {} }
+  });
+  assert.strictEqual(cols.partners.b02_dual.partnerAccessRevoked, true);
+  assert.strictEqual(authUsers.b02_dual.customClaims.partnerApproved, false);
+  assert.ok(env.revokedUids.includes("b02_dual"));
+  // Even with stale partnerApproved:true token, revoked partnerAccessRevoked blocks partner access
+  const revokedDualRes = await authRbac.resolveCallerIdentity(db, { auth: { uid: "b02_dual", token: { role: "driver", partnerApproved: true } } });
+  assert.strictEqual(revokedDualRes.isPartner, false);
+  assert.strictEqual(revokedDualRes.isDriver, true, "driver role stays independent of partner revocation");
+  await rejects(
+    () => partnerMgmt.handleGetPartnerPortalSummary({}, { auth: { uid: "b02_dual", token: { role: "driver", partnerApproved: true } } }, { db, isAdmin: async () => false }),
+    "permission-denied"
+  );
+
+  // Also verify admin handleUpdatePartner syncs claims & revokes tokens when revoking/reactivating partnerStatus
+  await partnerMgmt.handleUpdatePartner(
+    { partnerDocId: "b02_ptr", partnerStatus: "suspended" },
+    ownerCtx,
+    {
+      db,
+      isAdmin: async () => true,
+      serverTimestamp: () => "TS",
+      now: () => 1760000000000,
+      syncClaims: (uid) => authRbac.syncUserClaims({ firestore: () => db, auth: () => auth }, uid),
+      revokeRefreshTokens: (uid) => auth.revokeRefreshTokens(uid)
+    }
+  );
+  assert.strictEqual(authUsers.b02_ptr.customClaims.partnerApproved, false);
+  assert.ok(env.revokedUids.includes("b02_ptr"));
+
+  // 9g. Unauthorized claim modification attempts rejected (client cannot pass partnerApproved or bypass setRole)
+  await rejects(
+    () => authRbac.handleManageRoles({ op: "setRole", uid: "b02_drv", role: "driver", partnerApproved: true, reason: "attempt spoof" }, subAdminCtx, rbacDeps),
+    "permission-denied"
+  );
+  await rejects(
+    () => partnerKyc.handleSubmitPartnerKyc({ agreementAccepted: true, partnerApproved: true }, { auth: { uid: "b02_drv", token: { role: "driver" } } }, { db, now: () => 1760000000000, serverTimestamp: () => "TS" }),
+    "permission-denied"
+  );
+  // Even if someone passes partnerApproved:true in handleManageRoles setRole as super_admin, syncUserClaims ignores client arg
+  await authRbac.handleManageRoles({ op: "setRole", uid: "b02_drv", role: "driver", partnerApproved: true, reason: "super admin test" }, ownerCtx, rbacDeps);
+  assert.strictEqual(authUsers.b02_drv.customClaims.partnerApproved, false, "syncUserClaims must derive partnerApproved strictly from Firestore");
+  ok("B-02 Option A: driver-only, partner-only, dual approved, unapproved, suspended, revoked, and claim-spoof checks passed");
 
   console.log(`\nauth-rbac: ${pass} passed, 0 failed`);
 }

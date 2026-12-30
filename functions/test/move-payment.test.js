@@ -266,14 +266,21 @@ test("security: index.js exposes server-controlled pricing config and never logs
   assert.ok(!/req\.body/.test(block)); assert.ok(!/err\.message/.test(block)); assert.ok(block.includes("handleVerifyPayment"));
   assert.ok(src.includes("exports.getPublicPricingConfig") && src.includes("applyPaymentConfig"));
 });
-test("pricing: PackZen 3.0 default token advance is 15% in engine and UI", () => {
-  assert.strictEqual(PackZenPricing.config.payment.advancePercent, 15);
+test("pricing: PackZen default token advance is 10% and GST is disabled by default in engine, UI, and invoices", () => {
+  assert.strictEqual(PackZenPricing.config.payment.advancePercent, 10);
   const sample = PackZenPricing.calculateQuote({ pickup: "Indiranagar", drop: "Koramangala", km: 10, vehicleId: "tata_ace", furniture: { sofaCheck: 1 }, cartonQty: 5, pickupFloor: 0, dropFloor: 0, liftAvailable: false, packingService: false, acCount: 0, needCarpenter: false, needElectrician: false });
-  assert.strictEqual(sample.paymentOptions.advancePercent, 15);
-  assert.strictEqual(sample.paymentOptions.advanceAmount, Math.round(sample.paymentOptions.grandTotal * 0.15));
+  assert.strictEqual(sample.paymentOptions.advancePercent, 10);
+  assert.strictEqual(sample.paymentOptions.advanceAmount, Math.round(sample.paymentOptions.grandTotal * 0.10));
   assert.strictEqual(sample.paymentOptions.atDropAmount, sample.paymentOptions.grandTotal - sample.paymentOptions.advanceAmount);
+  assert.strictEqual(sample.breakdown.gstEnabled, false);
+  assert.strictEqual(sample.breakdown.packingTaxAmount, 0);
   const html = fs.readFileSync(path.join(__dirname, "..", "..", "public", "index.html"), "utf8");
-  assert.ok(html.includes("Advance (15%)") && html.includes("15% now, rest on moving day") && !html.includes("Advance (10%)"));
+  assert.ok(html.includes("Advance (10%)") && html.includes("10% now, rest on moving day") && !html.includes("Advance (15%)"));
+  assert.ok(!scriptSrc.includes('addCharge("GST"'), "customer invoice must not add GST line");
+  const adminHtml = fs.readFileSync(path.join(__dirname, "..", "..", "public", "admin.html"), "utf8");
+  assert.ok(!adminHtml.includes('addCharge("GST"'), "admin invoice must not add GST line");
+  const engSrc = fs.readFileSync(path.join(__dirname, "..", "pricing-engine-v2.js"), "utf8");
+  assert.ok(!engSrc.includes("- packingTaxAmount"), "engine must not apply GST commission pass-through deduction");
 });
 
 /* UI (static + shared reader logic) */

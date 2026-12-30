@@ -437,8 +437,10 @@ test("2C-prereq: no client code writes booking driver fields any more", () => {
   assert.ok(adv.includes('httpsCallable("adminAssignDriver")'));
   assert.ok(fs.readFileSync(path.join(ROOT, "public/advisor.html"), "utf8").includes("firebase-functions-compat.js"));
   const r = fs.readFileSync(path.join(ROOT, "firestore.rules"), "utf8");
-  assert.ok(/isAdvisor\(\)\s*&& onlyFields\(\['status'\]\)/.test(r));
-  assert.ok(r.includes("request.resource.data.get('driverUid', null) == resource.data.get('driverUid', null)"));
+  const advFn = r.slice(r.indexOf("function canAdvisorUpdateBooking"), r.indexOf("function canAdminUpdateBooking"));
+  const admFn = r.slice(r.indexOf("function canAdminUpdateBooking"), r.indexOf("function isActiveUserDocForBooking"));
+  assert.ok(advFn.includes("changed.hasOnly(['status'])"));
+  assert.ok(admFn.includes("res.get('driverUid', null) == cur.get('driverUid', null)"));
   assert.ok(r.includes("&& request.resource.data.get('driverUid', null) == null;"));
 });
 

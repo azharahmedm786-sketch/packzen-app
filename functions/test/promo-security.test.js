@@ -19,8 +19,8 @@ function makeDb() {
   const store = {};
   const col = (n) => (store[n] = store[n] || {});
   const snap = (n, id) => ({ exists: Object.prototype.hasOwnProperty.call(col(n), id), id, data: () => clone(col(n)[id]) });
-  const query = (n, f, lim) => ({ where: (a, op, b) => query(n, f.concat([[a, b]]), lim), limit: (k) => query(n, f, k),
-    get: async () => { let ids = Object.keys(col(n)).filter((id) => f.every(([a, b]) => col(n)[id][a] === b)); if (lim) ids = ids.slice(0, lim); return { docs: ids.map((id) => snap(n, id)), empty: !ids.length }; } });
+  const query = (n, f, lim) => ({ where: (a, op, b) => query(n, f.concat([[a, op, b]]), lim), limit: (k) => query(n, f, k),
+    get: async () => { let ids = Object.keys(col(n)).filter((id) => f.every(([a, op, b]) => op === "!=" ? col(n)[id][a] !== b : col(n)[id][a] === b)); if (lim) ids = ids.slice(0, lim); return { docs: ids.map((id) => snap(n, id)), empty: !ids.length }; } });
   return { store, col, collection: (n) => Object.assign(query(n, [], null), { doc: (id) => ({ id, get: async () => snap(n, id), set: async (d) => { col(n)[id] = clone(d); } }) }) };
 }
 function env() {
@@ -115,6 +115,14 @@ test("referral: another customer's code = ₹200 (first booking); own code / sig
   const q = await price({ promoCode: "friend123" }, env().deps); assert.deepStrictEqual([q.promo.kind, q.promo.applied], ["referral", 200]);
   await rejectsPromo(price({ promoCode: "MYOWNREF" }, env().deps), /own referral/);
   const e = env(); e.deps.uid = null; await rejectsPromo(price({ promoCode: "FRIEND123" }, e.deps), /sign in/);
+});
+test("C-12: >10 cancelled bookings cannot bypass firstBookingOnly or referral check", async () => {
+  const e = env();
+  e.db.col("promos").FIRSTONLY = { code: "FIRSTONLY", type: "flat", value: 200, active: true, used: 0, max: 99, firstBookingOnly: true };
+  for (let i = 0; i < 12; i++) e.db.col("bookings")["c" + i] = { customerUid: "uidA", status: "cancelled" };
+  e.db.col("bookings").active1 = { customerUid: "uidA", status: "confirmed" };
+  await rejectsPromo(price({ promoCode: "FIRSTONLY" }, e.deps), /first PackZen booking/);
+  await rejectsPromo(price({ promoCode: "FRIEND123" }, e.deps), /first PackZen booking/);
 });
 
 /* ── 15. Razorpay order amount = server amount (real handleCreateOrder) ── */

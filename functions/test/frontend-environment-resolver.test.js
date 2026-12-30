@@ -168,7 +168,7 @@ test("5.1 Production Firebase config matches packzen-e7539", () => {
   assert.strictEqual(cfg.projectId, "packzen-e7539");
   assert.strictEqual(cfg.authDomain, "packzen-e7539.firebaseapp.com");
   assert.strictEqual(cfg.storageBucket, "packzen-e7539.firebasestorage.app");
-  assert.strictEqual(cfg.apiKey, "AIzaSyCNZdOeUlwlI9kwkzD05R1xEy8EyuP8VJo");
+  assert.strictEqual(cfg.apiKey, "AIzaSyB0MOxDmwKGsgXgHe6wssaX9A9AG3aoDYY");
 });
 
 test("5.2 Staging Firebase config matches packzen-staging-3", () => {
@@ -261,7 +261,7 @@ console.log("\n9. Existing Production Behavior Compatibility");
 test("9.1 getLegacyEnv returns exact production window.ENV shape and values", () => {
   const env = PackZenEnv.getLegacyEnv("packzenblr.in");
   assert.strictEqual(env.GOOGLE_MAPS_KEY, "AIzaSyA0_uDJsx8EqoChj865kWk_vveoPfehdzQ");
-  assert.strictEqual(env.FIREBASE_AUTH_KEY, "AIzaSyCNZdOeUlwlI9kwkzD05R1xEy8EyuP8VJo");
+  assert.strictEqual(env.FIREBASE_AUTH_KEY, "AIzaSyB0MOxDmwKGsgXgHe6wssaX9A9AG3aoDYY");
   assert.strictEqual(env.RAZORPAY_KEY, "rzp_live_THdb3mnINBhYIr");
   assert.strictEqual(env.PROJECT_ID, "packzen-e7539");
   assert.strictEqual(env.ENVIRONMENT, "production");

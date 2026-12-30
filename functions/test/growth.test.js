@@ -51,9 +51,16 @@ function fakeDb(data) {
   assert.strictEqual((await G.followUps(deps)).sent, 0);
   ok("post-move follow-up: one e-mail 3 days after a completed move (AC + appliances + review + referral; not parcels, not twice)");
 
-  const pdb = (promoDoc, bookings, users) => ({ collection: (c) => ({
-    doc: () => ({ get: async () => ({ exists: c === "promos" && !!promoDoc, data: () => promoDoc }) }),
-    where: () => ({ limit: () => ({ get: async () => { const docs = (c === "bookings" ? bookings : users || []).map((d) => ({ id: d.id, data: () => d })); return { empty: !docs.length, docs }; } }) }) }) });
+  const pdb = (promoDoc, bookings, users) => {
+    const q = (rows) => ({
+      where: (f, op, v) => q(rows.filter((d) => op === "!=" ? d[f] !== v : d[f] === v)),
+      limit: () => ({ get: async () => { const docs = rows.map((d) => ({ id: d.id, data: () => d })); return { empty: !docs.length, docs }; } }),
+    });
+    return { collection: (c) => ({
+      doc: () => ({ get: async () => ({ exists: c === "promos" && !!promoDoc, data: () => promoDoc }) }),
+      where: () => q(c === "bookings" ? bookings : users || []),
+    }) };
+  };
   await assert.rejects(promo.resolvePromo("RWD-ABC123", 5000, { db: pdb({ active: true, type: "flat", value: 200, ownerUid: "ref1" }, []), now: () => 0, uid: "other" }), /another PackZen account/);
   assert.strictEqual((await promo.resolvePromo("RWD-ABC123", 5000, { db: pdb({ active: true, type: "flat", value: 200, ownerUid: "ref1" }, []), now: () => 0, uid: "ref1" })).amount, 200);
   assert.strictEqual((await promo.resolvePromo("ASHA2026", 5000, { db: pdb(null, [], [{ id: "ref1" }]), now: () => 0, uid: "friend" })).amount, 200);

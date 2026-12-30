@@ -1,4 +1,4 @@
-process.env.GCLOUD_PROJECT = "packzen-e7539";
+process.env.GCLOUD_PROJECT = "packzen-staging-3"; // non-production env for rzp_test_ key (prod rejects test keys)
 process.env.RAZORPAY_KEY_ID = "rzp_test_x"; process.env.RAZORPAY_KEY_SECRET = "sekret";
 const assert = require("assert"); const crypto = require("crypto");
 const admin = require("firebase-admin");

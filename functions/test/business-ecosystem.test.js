@@ -147,5 +147,17 @@ const ok = (m) => {
 
   ok("unified admin authorization: verified owner allow-list enforced, forged role:admin rejected, no exposed emails in frontend");
 
+  const adminEcoSrc = pub("admin-ecosystem.js");
+  const blankLinks = [...adminEcoSrc.matchAll(/<a\b[^>]*target="_blank"[^>]*>/g)].map((m) => m[0]);
+  assert.ok(blankLinks.length >= 2, "expected WhatsApp target=_blank links in admin-ecosystem.js");
+  for (const tag of blankLinks) {
+    assert.ok(/rel="noopener noreferrer"/.test(tag), `target=_blank link missing rel="noopener noreferrer": ${tag}`);
+  }
+  assert.ok(
+    adminEcoSrc.includes('openCustomer360(\'${esc(String(l.phone || l.name || "").replace(/\\\\/g, "\\\\\\\\").replace(/[\\r\\n]/g, " "))}\')'),
+    "openCustomer360 inline onclick must sanitize backslashes and newlines"
+  );
+  ok("admin-ecosystem.js external links enforce rel=noopener noreferrer and sanitize inline onclick args");
+
   console.log(`\nbusiness-ecosystem: ${pass} passed, 0 failed`);
 })();

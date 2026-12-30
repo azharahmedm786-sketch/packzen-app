@@ -59,8 +59,8 @@ test("1RK Move (V4)", {
     r.breakdown.floorCharge === 600 &&
     r.breakdown.packingCharge === 540 &&
     r.breakdown.grandTotal === 3530 &&
-    r.paymentOptions.advancePercent === 15 &&
-    r.paymentOptions.advanceAmount === Math.round(3530 * 0.15);
+    r.paymentOptions.advancePercent === 10 &&
+    r.paymentOptions.advanceAmount === Math.round(3530 * 0.10);
 });
 
 // Case 2: 2BHK Move (14ft Truck, 20 km, passenger lift + heavy items, +1 helper, packing included)
@@ -84,8 +84,8 @@ test("2BHK Move (V4)", {
     r.breakdown.floorCharge === 1400 &&
     r.breakdown.packingCharge === 1480 &&
     r.breakdown.grandTotal === 7960 &&
-    r.paymentOptions.advancePercent === 15 &&
-    r.paymentOptions.advanceAmount === Math.round(7960 * 0.15);
+    r.paymentOptions.advancePercent === 10 &&
+    r.paymentOptions.advanceAmount === Math.round(7960 * 0.10);
 });
 
 if (failures > 0) {

@@ -57,11 +57,11 @@ const gTool = (name, args) => ({ candidates: [{ content: { role: "model", parts:
   assert.strictEqual(r.reply, "Hello! How can I help with your move?");
   assert.strictEqual(r.provider, "gemini");
   const sys = seen[0].body.systemInstruction.parts[0].text;
-  assert.ok(/Use ONLY the facts below and tool results/.test(sys) && /9945095453/.test(sys) && /Deep Cleaning 2BHK: ₹3,999/.test(sys) && /1 BHK: ₹4,200–₹6,500/.test(sys) && /15% token advance/.test(sys));
+  assert.ok(/Use ONLY the facts below and tool results/.test(sys) && /9945095453/.test(sys) && /Deep Cleaning 2BHK: ₹3,999/.test(sys) && /1 BHK: ₹4,200–₹6,500/.test(sys) && /10% token advance/.test(sys));
   assert.ok(seen[0].url.includes(ai.DEFAULT_MODEL + ":generateContent"));
   assert.strictEqual(headersSeen[0]["x-goog-api-key"], "test-gemini-key");
   assert.strictEqual(seen[0].body.tools[0].functionDeclarations.length, 4); // get_parcel_price removed
-  ok("plain answer; Gemini payload sends systemInstruction, x-goog-api-key header, live catalog, and 15% advance policy");
+  ok("plain answer; Gemini payload sends systemInstruction, x-goog-api-key header, live catalog, and 10% advance policy");
 
   seen = [];
   r = await ai.converse("parcel 12 km 5 kg kitna?", [], { enabled: true, apiKey: "k", fetch: fakeGeminiApi([gTool("get_parcel_price", { km: 12, kg: 5 }), gText("We no longer offer two-wheeler parcel delivery.")], seen), catalog });
@@ -114,7 +114,7 @@ const gTool = (name, args) => ({ candidates: [{ content: { role: "model", parts:
     }
   );
   assert.strictEqual(photoRes.ok, true);
-  assert.strictEqual(photoRes.quote.paymentOptions.advancePercent, 15);
+  assert.strictEqual(photoRes.quote.paymentOptions.advancePercent, 10);
   assert.ok(photoRes.quote.finalTotal > 0);
   ok("photo-to-quote: disabled by default until quota verified; when enabled extracts structured inventory and prices via PackZenPricing");
 

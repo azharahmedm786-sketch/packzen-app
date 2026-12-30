@@ -42,9 +42,16 @@ let pass = 0; const ok = (m) => { pass++; console.log("  PASS  " + m); };
   assert.ok(/quoteInput\.moveDate = \(opts && typeof opts\.date === "string"/.test(idx) && /date: bookingDetails\.date \}\)/.test(idx) && /date: details\.date \}\)/.test(mp));
   ok("server prices the weekday saver from the booking's own date (a browser-sent date is overwritten)");
 
-  const db = (bookings, promoDoc) => ({ collection: (c) => ({
-    doc: () => ({ get: async () => ({ exists: !!promoDoc, data: () => promoDoc }) }),
-    where: () => ({ limit: () => ({ get: async () => ({ docs: bookings.map((b) => ({ data: () => b })) }) }) }) }) });
+  const db = (bookings, promoDoc) => {
+    const q = (rows) => ({
+      where: (f, op, v) => q(rows.filter((b) => op === "!=" ? b[f] !== v : b[f] === v)),
+      limit: () => ({ get: async () => ({ docs: rows.map((b) => ({ data: () => b })) }) }),
+    });
+    return { collection: () => ({
+      doc: () => ({ get: async () => ({ exists: !!promoDoc, data: () => promoDoc }) }),
+      where: () => q(bookings),
+    }) };
+  };
   const FIRST = { active: true, type: "flat", value: 200, minOrder: 4000, firstBookingOnly: true };
   const r1 = await promo.resolvePromo("FIRSTMOVE", 6000, { db: db([], FIRST), now: () => Date.now(), uid: "u1" });
   assert.strictEqual(r1.amount, 200);

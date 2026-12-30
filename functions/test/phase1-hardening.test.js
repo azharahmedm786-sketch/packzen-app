@@ -165,18 +165,21 @@ test("rules: no client role can write 'delivered' (driver, customer, advisor, ad
   assert.ok(!/to == 'delivered'/.test(rules), "driver step to delivered");
   assert.ok(/\(from == 'packing' && to == 'transit'\);/.test(rules));
   // customer: only cancel/reschedule/rating/damage field sets; status may only become 'cancelled'
-  assert.ok(/request\.resource\.data\.status == 'cancelled'/.test(b));
-  assert.ok(!/customerUid == request\.auth\.uid[\s\S]{0,400}'delivered'/.test(b.replace(/!= 'delivered'/g, "")), "customer path mentions delivered");
-  // advisor and admin updates exclude moving into delivered; create excludes delivered
-  // (Phase 2 review added a further "assignee must be a driver" clause after this one — stricter, not weaker.)
-  // Advisors: status only, never 'delivered' (Phase 2C prerequisite removed driver fields — stricter).
-  assert.ok(/isAdvisor\(\)\s*&& onlyFields\(\['status'\]\)\s*&& request\.resource\.data\.status != 'delivered'(;|\s)/.test(b));
-  assert.ok(/allow update: if isAdmin\(\)\s*&& \(request\.resource\.data\.status != 'delivered' \|\| resource\.data\.status == 'delivered'\)(;|\s)/.test(b));
+  const custFn = rules.slice(rules.indexOf("function canCustomerUpdateBooking"), rules.indexOf("function canDriverUpdateBooking"));
+  assert.ok(/res\.get\('status', ''\) == 'cancelled'/.test(custFn));
+  assert.ok(!/'delivered'/.test(custFn.replace(/!= 'delivered'/g, "")), "customer path mentions delivered");
+  // advisor and admin updates exclude moving into delivered/completed; create excludes delivered
+  // (refactored into single-pass helpers to stay well below Firestore's 1,000-expression cap.)
+  const advFn = rules.slice(rules.indexOf("function canAdvisorUpdateBooking"), rules.indexOf("function canAdminUpdateBooking"));
+  const admFn = rules.slice(rules.indexOf("function canAdminUpdateBooking"), rules.indexOf("function isActiveUserDocForBooking"));
+  assert.ok(/changed\.hasOnly\(\['status'\]\)/.test(advFn) && /res\.status != 'delivered'/.test(advFn) && /res\.status != 'completed'/.test(advFn) && /!isCompletedBookingStatus\(cur\.status\)/.test(advFn));
+  assert.ok(/\(res\.status != 'delivered' \|\| \('status' in cur && cur\.status == 'delivered'\)\)/.test(admFn) && /\(res\.status != 'completed' \|\| \('status' in cur && cur\.status == 'completed'\)\)/.test(admFn));
   assert.ok(/\(isAdvisor\(\) \|\| isAdmin\(\)\)\s*&& request\.resource\.data\.status != 'delivered'(;|\s)/.test(b));
   assert.ok(!/allow read, update, delete: if isAdmin\(\);/.test(b), "unrestricted admin update remains");
-  // every other 'allow update' in the bookings block either excludes delivered or can't touch status
+  // bookings block uses strictly the single consolidated allow update rule calling canUpdateBooking()
   const updates = b.match(/allow update:[\s\S]*?;/g) || [];
-  for (const u of updates) assert.ok(/!= 'delivered'|status == 'cancelled'|isAllowedDriverStep|onlyFields\(\['(date|driverRating|damageClaimed)/.test(u) || /status/.test(u) === false, "unchecked update path: " + u.slice(0, 80));
+  assert.strictEqual(updates.length, 1, "expected single consolidated allow update rule in bookings block");
+  assert.strictEqual(updates[0].trim(), "allow update: if canUpdateBooking();");
 });
 test("UIs route completion through the server (driver OTP callable, admin override callable)", () => {
   const admin = fs.readFileSync(path.join(ROOT, "public/admin.html"), "utf8");

@@ -2,9 +2,11 @@ const assert = require("assert");
 const { priceCart, validateDetails, validRequestId } = require("../catalog-pricing.js");
 
 const catalog = {
-  categories: { "ac-services":{isActive:true}, packing:{isActive:true}, moving:{isActive:true}, off:{isActive:false} },
+  categories: { "ac-services":{isActive:true}, "appliance-repair":{isActive:true}, packing:{isActive:true}, moving:{isActive:true}, off:{isActive:false} },
   services: { "local":{isActive:true,categoryId:"moving",name:"Local",basePrice:1999,pricingUnit:"starting_from"},
-              "intercity":{isActive:true,categoryId:"moving",name:"Intercity",basePrice:0,pricingUnit:"quote"} },
+              "intercity":{isActive:true,categoryId:"moving",name:"Intercity",basePrice:0,pricingUnit:"quote"},
+              "fridge-gas-refill":{isActive:true,categoryId:"appliance-repair",name:"Refrigerator Gas Refill",basePrice:2300,pricingUnit:"per_item"},
+              "fridge-repair-visit":{isActive:true,categoryId:"appliance-repair",name:"Refrigerator Repair (visit)",basePrice:290,pricingUnit:"fixed"} },
   packages: { "packing-basic":{isActive:true,categoryId:"packing",name:"Basic",basePrice:20,pricingUnit:"per_carton"},
               "paused":{isActive:false,categoryId:"packing",name:"Paused",basePrice:5,pricingUnit:"fixed"},
               "orphan":{isActive:true,categoryId:"off",name:"Orphan",basePrice:5,pricingUnit:"fixed"} },
@@ -21,6 +23,12 @@ r = priceCart(catalog,[{type:"packages",id:"packing-basic",qty:40}]); assert.str
 
 // starting_from → estimate, not online-eligible, not charged as payableNow
 r = priceCart(catalog,[{type:"services",id:"local"}]); assert(r.ok); assert(r.hasEstimateItems); assert(!r.onlineEligible); assert.strictEqual(r.estimatedTotal,1999); assert.strictEqual(r.payableNow,0);
+
+// Refrigerator service quote uses the same Firestore catalog values as the public page.
+r = priceCart(catalog,[{type:"services",id:"fridge-gas-refill"}]);
+assert(r.ok); assert.strictEqual(r.payableNow,2300); assert.strictEqual(r.lines[0].unitPrice,2300);
+r = priceCart(catalog,[{type:"services",id:"fridge-repair-visit"}]);
+assert(r.ok); assert.strictEqual(r.payableNow,290); assert.strictEqual(r.lines[0].unitPrice,290);
 
 // quote → no price, not online
 r = priceCart(catalog,[{type:"services",id:"intercity"},{type:"addons",id:"ac-installation"}]); assert(r.ok); assert(r.hasQuoteItems); assert(!r.onlineEligible); assert.strictEqual(r.estimatedTotal,1400);

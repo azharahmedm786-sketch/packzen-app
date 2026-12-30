@@ -179,7 +179,8 @@ async function run() {
   assert.ok(idxHtml.includes("₹6,500") && idxHtml.includes("+₹400"), "index.html reflects approved ₹6,500 & +₹400 helper");
 
   const packingHtml = fs.readFileSync(path.join(ROOT, "public", "packing-unpacking-services-bangalore.html"), "utf8");
-  ["pw_baseVal", "pw_cartonVal", "pw_subtotalVal", "pw_gstVal", "pw_total"].forEach((id) => assert.ok(packingHtml.includes(id), "packing checkout breakdown missing " + id));
+  ["pw_baseVal", "pw_cartonVal", "pw_subtotalVal", "pw_gstLine", "pw_total"].forEach((id) => assert.ok(packingHtml.includes(id), "packing checkout breakdown missing " + id));
+  assert.ok(packingHtml.includes("not currently GST-registered"), "packing page must reflect non-GST-registered policy");
   assert.ok(!/2,500|2,800|560\/kg/i.test(packingHtml), "public packing page must NEVER expose internal costs");
 
   // 9. Chatbot EN / HI / KN + AI check
@@ -192,7 +193,7 @@ async function run() {
   assert.ok(hiAns.reply.includes("₹1,200") && hiAns.reply.includes("₹60"), "HI chatbot reflects confirmed packing");
   const knAns = i18n.localize(answer(i18n.understand("ಪ್ಯಾಕಿಂಗ್ ದರ ಎಷ್ಟು?"), ctx), "kn", ctx);
   assert.ok(knAns.reply.includes("₹1,200") && knAns.reply.includes("₹60"), "KN chatbot reflects confirmed packing");
-  ok("Public SEO, Admin privacy, Chatbot EN/HI/KN and GST UI breakdown all reconciled");
+  ok("Public SEO, Admin privacy, Chatbot EN/HI/KN and non-GST UI breakdown all reconciled");
 
   console.log(`\npacking-pricing-and-sync: ${pass} passed, 0 failed`);
 }

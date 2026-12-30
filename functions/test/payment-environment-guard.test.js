@@ -142,7 +142,7 @@ describe("PACKZEN 3.0 PHASE 2B — RAZORPAY ENVIRONMENT GUARD", () => {
     }
   });
 
-  it("allows rzp_test_ in staging and emulator", () => {
+  it("allows rzp_test_ in staging and emulator, and rejects rzp_test_ in production", () => {
     for (const env of [
       { GCLOUD_PROJECT: "packzen-staging-3" },
       { GCLOUD_PROJECT: "packzen-e7539", FUNCTIONS_EMULATOR: "true" },
@@ -153,6 +153,21 @@ describe("PACKZEN 3.0 PHASE 2B — RAZORPAY ENVIRONMENT GUARD", () => {
       assert.strictEqual(res.isTestKey, true);
       assert.strictEqual(res.isProduction, false);
     }
+    const { entries, logger } = captureLogger();
+    let caught;
+    assert.throws(() => {
+      try {
+        guard.assertRazorpayEnvironment(FAKE_TEST_KEY, {
+          env: { GCLOUD_PROJECT: "packzen-e7539" },
+          logger,
+        });
+      } catch (e) {
+        caught = e;
+        throw e;
+      }
+    }, guard.PaymentEnvironmentError);
+    assert.strictEqual(caught.code, "TEST_KEY_IN_PRODUCTION");
+    assertNoSecretLeak(entries, caught);
   });
 
   it("fails closed when keyId or keySecret is missing or malformed", () => {
@@ -236,6 +251,9 @@ describe("PACKZEN 3.0 PHASE 2B — ENVIRONMENT-GATED STAGING CORS", () => {
       assert.strictEqual(corsPolicy.isCorsOriginAllowed(stOrigin, corsPolicy.PRODUCTION_CONFIG_ORIGINS, prodOpts), false);
     }
     assert.strictEqual(corsPolicy.isCorsOriginAllowed("https://evil.com", corsPolicy.PRODUCTION_PAYMENT_ORIGINS, prodOpts), false);
+    assert.strictEqual(corsPolicy.isCorsOriginAllowed("http://localhost:5000", corsPolicy.PRODUCTION_PAYMENT_ORIGINS, prodOpts), false);
+    assert.strictEqual(corsPolicy.isCorsOriginAllowed("http://localhost:5000", corsPolicy.PRODUCTION_CONFIG_ORIGINS, prodOpts), false);
+    assert.strictEqual(corsPolicy.isCorsOriginAllowed("http://127.0.0.1:5000", corsPolicy.PRODUCTION_CONFIG_ORIGINS, prodOpts), false);
   });
 
   it("allows staging origins in staging and emulator, and still rejects untrusted origins", () => {
@@ -248,6 +266,8 @@ describe("PACKZEN 3.0 PHASE 2B — ENVIRONMENT-GATED STAGING CORS", () => {
         assert.strictEqual(corsPolicy.isCorsOriginAllowed(stOrigin, corsPolicy.PRODUCTION_CONFIG_ORIGINS, { env }), true);
       }
       assert.strictEqual(corsPolicy.isCorsOriginAllowed("https://packzenblr.in", corsPolicy.PRODUCTION_PAYMENT_ORIGINS, { env }), true);
+      assert.strictEqual(corsPolicy.isCorsOriginAllowed("http://localhost:5000", corsPolicy.PRODUCTION_PAYMENT_ORIGINS, { env }), true);
+      assert.strictEqual(corsPolicy.isCorsOriginAllowed("http://127.0.0.1:5000", corsPolicy.PRODUCTION_CONFIG_ORIGINS, { env }), true);
       assert.strictEqual(corsPolicy.isCorsOriginAllowed("https://packzen-staging-3.web.app.evil.com", corsPolicy.PRODUCTION_PAYMENT_ORIGINS, { env }), false);
       assert.strictEqual(corsPolicy.isCorsOriginAllowed("http://packzen-staging-3.web.app", corsPolicy.PRODUCTION_PAYMENT_ORIGINS, { env }), false);
       assert.strictEqual(corsPolicy.isCorsOriginAllowed("", corsPolicy.PRODUCTION_PAYMENT_ORIGINS, { env }), false);

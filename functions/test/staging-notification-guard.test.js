@@ -397,6 +397,17 @@ describe("PACKZEN 3.0 — PHASE 2 NOTIFICATION ISOLATION SUITE", () => {
         process.env.WHATSAPP_PHONE_NUMBER_ID = origPhoneId;
       }
     });
+
+    it("5.3 notification-service and sendSMS never mark simulated/non-2xx outcomes as sent (B-05)", () => {
+      const fs = require("fs");
+      const path = require("path");
+      const ns = fs.readFileSync(path.join(__dirname, "..", "notification-service.js"), "utf8");
+      const idx = fs.readFileSync(path.join(__dirname, "..", "index.js"), "utf8");
+      assert.ok(ns.includes('result.simulated ? "simulated_sent" : (result.success ? "sent" : "failed")'), "retryFailedEmails must preserve simulated_sent");
+      assert.ok(ns.includes('status: isSimulated ? "simulated_sent" : "sent"'), "emailOutbox must preserve simulated_sent");
+      assert.ok(idx.includes('status: isSim ? "simulated_sent" : "sent"'), "sendSMS must preserve simulated_sent");
+      assert.ok(idx.includes('res.statusCode >= 200 && res.statusCode < 300 && parsed.type === "success"'), "sendMsg91SMS must verify HTTP 2xx status");
+    });
   });
 
   // -----------------------------------------------------------
