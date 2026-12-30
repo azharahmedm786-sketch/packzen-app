@@ -94,7 +94,7 @@ const cust2 = fsCtx("cust2", "c2@example.com");
 const drv1 = fsCtx("drv1", "d1@example.com");
 const drv2 = fsCtx("drv2", "d2@example.com");
 const adv1 = fsCtx("adv1", "a1@example.com");
-const ptr1 = fsCtx("ptr1", "p1@example.com");
+const ptr1 = env.authenticatedContext("ptr1", { email: "p1@example.com", email_verified: true, role: "partner", partnerApproved: true }).firestore();
 const ptrPending = fsCtx("ptrPending", "pp@example.com");
 const admin = fsCtx("adm1", "azharahmedm786@gmail.com", true);
 

@@ -45,13 +45,15 @@ service firebase.storage {
 
     function isApprovedPartner(uid) {
       return isActiveUser()
-        && request.auth.token.get('role', '') != 'driver'
+        && request.auth.uid == uid
+        && request.auth.token.get('partnerApproved', false) == true
         && (!firestore.exists(/databases/(default)/documents/users/$(uid))
             || firestore.get(/databases/(default)/documents/users/$(uid)).data.get('partnerAccessRevoked', false) != true)
         && firestore.exists(/databases/(default)/documents/partners/$(uid))
         && firestore.get(/databases/(default)/documents/partners/$(uid)).data.verificationStatus == 'approved'
         && firestore.get(/databases/(default)/documents/partners/$(uid)).data.get('partnerStatus', 'active') == 'active'
-        && firestore.get(/databases/(default)/documents/partners/$(uid)).data.get('active', true) != false;
+        && firestore.get(/databases/(default)/documents/partners/$(uid)).data.get('active', true) != false
+        && firestore.get(/databases/(default)/documents/partners/$(uid)).data.get('partnerAccessRevoked', false) != true;
     }
 
     function isPendingPartnerOwner(uid) {
@@ -59,6 +61,13 @@ service firebase.storage {
         && request.auth.uid == uid
         && (!firestore.exists(/databases/(default)/documents/partners/$(uid))
             || firestore.get(/databases/(default)/documents/partners/$(uid)).data.verificationStatus == 'pending');
+    }
+
+    function isExistingPendingPartnerOwner(uid) {
+      return isActiveUser()
+        && request.auth.uid == uid
+        && firestore.exists(/databases/(default)/documents/partners/$(uid))
+        && firestore.get(/databases/(default)/documents/partners/$(uid)).data.verificationStatus == 'pending';
     }
 
     function isAllowedDocumentFile() {
@@ -122,16 +131,16 @@ service firebase.storage {
     // Pending partners can upload/update; approved active partners can only create NEW timestamped objects (no overwrite).
     match /partners/{uid}/kyc/{file} {
       allow read: if isAdmin() || (isActiveUser() && request.auth.uid == uid);
-      allow create: if (isPendingPartnerOwner(uid) || (request.auth.uid == uid && isApprovedPartner(uid))) && isAllowedDocumentFile();
-      allow update: if isPendingPartnerOwner(uid) && isAllowedDocumentFile();
+      allow create: if (isExistingPendingPartnerOwner(uid) || (request.auth.uid == uid && isApprovedPartner(uid))) && isAllowedDocumentFile();
+      allow update: if isExistingPendingPartnerOwner(uid) && isAllowedDocumentFile();
       allow delete: if isAdmin();
     }
 
     // Partner vehicle RC/insurance uploads
     match /partners/{uid}/vehicles/{vehicleId}/{file} {
       allow read: if isAdmin() || (isActiveUser() && request.auth.uid == uid);
-      allow create: if (isPendingPartnerOwner(uid) || (request.auth.uid == uid && isApprovedPartner(uid))) && isAllowedDocumentFile();
-      allow update: if isPendingPartnerOwner(uid) && isAllowedDocumentFile();
+      allow create: if (isExistingPendingPartnerOwner(uid) || (request.auth.uid == uid && isApprovedPartner(uid))) && isAllowedDocumentFile();
+      allow update: if isExistingPendingPartnerOwner(uid) && isAllowedDocumentFile();
       allow delete: if isAdmin();
     }
 
@@ -140,7 +149,9 @@ service firebase.storage {
     // Staff/admin uploads require booking existence; assigned drivers may upload new photo proof only.
     match /booking-docs/{bookingId}/{file} {
       allow read: if canReadBookingFile(bookingId);
-      allow create: if ((isAdmin() || isAdvisor()) && isAllowedDocumentFile())
+      allow create: if ((isAdmin() || isAdvisor())
+          && firestore.exists(/databases/(default)/documents/bookings/$(bookingId))
+          && isAllowedDocumentFile())
         || (isAssignedBookingDriver(bookingId) && isAllowedImageFile());
       allow update: if isAdmin() && isAllowedDocumentFile();
       allow delete: if isAdmin();

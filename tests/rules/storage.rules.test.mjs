@@ -33,7 +33,15 @@ await env.withSecurityRulesDisabled(async (ctx) => {
 
   await setDoc(doc(db, "partners/ptrPending"), { verificationStatus: "pending", partnerStatus: "pending_review" });
   await setDoc(doc(db, "partners/ptrApproved"), { verificationStatus: "approved", partnerStatus: "active", active: true });
+  await setDoc(doc(db, "partners/ptrOnly"), { verificationStatus: "approved", partnerStatus: "active", active: true });
   await setDoc(doc(db, "partners/ptrSuspended"), { verificationStatus: "approved", partnerStatus: "suspended" });
+  await setDoc(doc(db, "partners/ptrRevoked"), { verificationStatus: "approved", partnerStatus: "active", active: true, partnerAccessRevoked: true });
+  await setDoc(doc(db, "partners/ptrRejectedDrv"), { verificationStatus: "rejected", partnerStatus: "rejected" });
+  await setDoc(doc(db, "partners/drvOldPtr"), { verificationStatus: "approved", partnerStatus: "active", active: true });
+  await setDoc(doc(db, "users/ptrOnly"), { role: "partner" });
+  await setDoc(doc(db, "users/ptrRevoked"), { role: "driver" });
+  await setDoc(doc(db, "users/ptrRejectedDrv"), { role: "driver" });
+  await setDoc(doc(db, "users/drvOldPtr"), { role: "driver" });
 
   await setDoc(doc(db, "bookings/bk1"), {
     customerUid: "cust1",
@@ -57,10 +65,15 @@ const adv = st("adv1", { email: "adv@packzenblr.in", email_verified: true });
 const cust1 = st("cust1", { email: "c1@example.com", email_verified: true });
 const cust2 = st("cust2", { email: "c2@example.com", email_verified: true });
 const custSusp = st("cust_susp", { email: "cs@example.com", email_verified: true });
-const drv1 = st("drv1", { email: "d1@example.com", email_verified: true });
-const ptrPending = st("ptrPending", { email: "pp@example.com", email_verified: true });
-const ptrApproved = st("ptrApproved", { email: "pa@example.com", email_verified: true });
-const ptrSuspended = st("ptrSuspended", { email: "ps@example.com", email_verified: true });
+const drv1 = st("drv1", { email: "d1@example.com", email_verified: true, role: "driver", partnerApproved: false });
+const ptrPending = st("ptrPending", { email: "pp@example.com", email_verified: true, role: "partner", partnerApproved: false });
+// B-02 Option A: approved dual partner+driver holds BOTH role:"driver" AND server-minted partnerApproved:true
+const ptrApproved = st("ptrApproved", { email: "pa@example.com", email_verified: true, role: "driver", partnerApproved: true });
+const ptrOnly = st("ptrOnly", { email: "po@example.com", email_verified: true, role: "partner", partnerApproved: true });
+const ptrSuspended = st("ptrSuspended", { email: "ps@example.com", email_verified: true, role: "driver", partnerApproved: true });
+const ptrRevoked = st("ptrRevoked", { email: "pr@example.com", email_verified: true, role: "driver", partnerApproved: true });
+const ptrRejectedDrv = st("ptrRejectedDrv", { email: "prej@example.com", email_verified: true, role: "driver", partnerApproved: true });
+const drvOldPtr = st("drvOldPtr", { email: "dop@example.com", email_verified: true, role: "driver", partnerApproved: false });
 
 // Seed an existing booking doc, invoice, and approved KYC file for read/overwrite tests
 await env.withSecurityRulesDisabled(async (ctx) => {
@@ -102,8 +115,33 @@ await check("ST-04", "Zero-byte upload blocked", false, () =>
 await check("ST-05", "Approved partner CANNOT overwrite existing partner-docs KYC file", false, () =>
   uploadBytes(ref(ptrApproved, "partner-docs/ptrApproved/aadhaar.jpg"), jpgBytes, { contentType: "image/jpeg" })
 );
-await check("ST-06", "Approved partner can create NEW timestamped KYC doc in partners/{uid}/kyc/", true, () =>
+await check("ST-06", "B-02/SR-01: Approved dual partner+driver can create NEW timestamped KYC doc in partners/{uid}/kyc/", true, () =>
   uploadBytes(ref(ptrApproved, "partners/ptrApproved/kyc/pan_123.jpg"), jpgBytes, { contentType: "image/jpeg" })
+);
+await check("ST-06b", "B-02/SR-01: Approved dual partner+driver can download own KYC docs (kyc/ and partner-docs/)", true, async () => {
+  await getBytes(ref(ptrApproved, "partners/ptrApproved/kyc/pan_123.jpg"));
+  await getBytes(ref(ptrApproved, "partner-docs/ptrApproved/aadhaar.jpg"));
+});
+await check("ST-06c", "B-02: Approved dual partner+driver can upload vehicle RC in partners/{uid}/vehicles/", true, () =>
+  uploadBytes(ref(ptrApproved, "partners/ptrApproved/vehicles/v1/rc_123.pdf"), pdfBytes, { contentType: "application/pdf" })
+);
+await check("ST-06d", "B-02: Approved partner-only (partnerApproved=true) can upload to partners/{uid}/kyc/", true, () =>
+  uploadBytes(ref(ptrOnly, "partners/ptrOnly/kyc/pan_456.jpg"), jpgBytes, { contentType: "image/jpeg" })
+);
+await check("ST-06e", "B-02: Driver-only (partnerApproved=false) CANNOT upload to partners/{uid}/kyc/", false, () =>
+  uploadBytes(ref(drv1, "partners/drv1/kyc/fake.jpg"), jpgBytes, { contentType: "image/jpeg" })
+);
+await check("ST-06f", "B-02: Revoked partner+driver (stale claim) CANNOT upload to partners/{uid}/kyc/", false, () =>
+  uploadBytes(ref(ptrRevoked, "partners/ptrRevoked/kyc/new.jpg"), jpgBytes, { contentType: "image/jpeg" })
+);
+await check("ST-06g", "B-02: Rejected partner+driver (stale claim) CANNOT upload to partners/{uid}/kyc/", false, () =>
+  uploadBytes(ref(ptrRejectedDrv, "partners/ptrRejectedDrv/kyc/new.jpg"), jpgBytes, { contentType: "image/jpeg" })
+);
+await check("ST-06h", "B-02: Driver-only CANNOT download approved partner's KYC doc", false, () =>
+  getBytes(ref(drv1, "partner-docs/ptrApproved/aadhaar.jpg"))
+);
+await check("ST-06i", "B-02: Driver-only with old active partner doc (partnerApproved=false) CANNOT upload to partners/{uid}/kyc/", false, () =>
+  uploadBytes(ref(drvOldPtr, "partners/drvOldPtr/kyc/spoof.jpg"), jpgBytes, { contentType: "image/jpeg" })
 );
 await check("ST-07", "Cross-partner KYC read denied (Customer 2 / Partner cannot read ptrApproved KYC)", false, () =>
   getBytes(ref(cust2, "partner-docs/ptrApproved/aadhaar.jpg"))
@@ -113,6 +151,9 @@ await check("ST-08", "Suspended partner denied KYC upload to partners/{uid}/kyc/
 );
 await check("ST-09", "Advisor uploads booking document to booking-docs/{bookingId}", true, () =>
   uploadBytes(ref(adv, "booking-docs/bk1/lr.pdf"), pdfBytes, { contentType: "application/pdf" })
+);
+await check("ST-09b", "Advisor CANNOT upload booking-docs for nonexistent bookingId", false, () =>
+  uploadBytes(ref(adv, "booking-docs/nonexistent_bk/lr.pdf"), pdfBytes, { contentType: "application/pdf" })
 );
 await check("ST-10", "Assigned driver reads & uploads job photo to booking-docs/{bookingId}, blocked on PDF overwrite", true, () =>
   uploadBytes(ref(drv1, "booking-docs/bk1/delivery_1.jpg"), jpgBytes, { contentType: "image/jpeg" })

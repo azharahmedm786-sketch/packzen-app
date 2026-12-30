@@ -97,9 +97,13 @@ service cloud.firestore {
         && !(u.get('accountStatus', 'active') in ['suspended', 'revoked', 'disabled', 'inactive']);
     }
 
+    function tokenClaimsActiveFor(tok) {
+      return tok.get('suspended', false) != true
+        && !(tok.get('accountStatus', 'active') in ['suspended', 'revoked', 'disabled']);
+    }
+
     function tokenClaimsActive() {
-      return request.auth.token.get('suspended', false) != true
-        && !(request.auth.token.get('accountStatus', 'active') in ['suspended', 'revoked', 'disabled']);
+      return tokenClaimsActiveFor(request.auth.token);
     }
 
     function tokenNotSuspended() {
@@ -138,18 +142,22 @@ service cloud.firestore {
         && userDocNotSuspended();
     }
 
-    // 🔒 Admin: Super Admin OR verified custom claim role == 'admin' (never users/{uid}.role alone).
-    function isAdmin() {
-      return request.auth != null
-        && request.auth.token.email_verified == true
-        && (request.auth.token.get('role', '') in ['admin', 'super_admin']
-            || (!('role' in request.auth.token)
-                && request.auth.token.email in [
+    function isAdminTokenIdentity(tok) {
+      return tok.get('email_verified', false) == true
+        && (tok.get('role', '') in ['admin', 'super_admin']
+            || (!('role' in tok)
+                && tok.get('email', '') in [
                   'azharahmedm786@gmail.com',
                   'azharahmednaz@gmail.com',
                   'moveeasyblr@gmail.com'
-                ]))
-        && tokenClaimsActive()
+                ]));
+    }
+
+    // 🔒 Admin: Super Admin OR verified custom claim role == 'admin' (never users/{uid}.role alone).
+    function isAdmin() {
+      return request.auth != null
+        && isAdminTokenIdentity(request.auth.token)
+        && tokenClaimsActiveFor(request.auth.token)
         && userDocNotSuspended();
     }
 
@@ -163,12 +171,16 @@ service cloud.firestore {
         && tokenClaimsActive();
     }
 
+    function isDriverProfileActive(uid) {
+      let pPath = /databases/$(database)/documents/driverProfiles/$(uid);
+      return !exists(pPath) || get(pPath).data.get('status', '') == 'active';
+    }
+
     function isDriverDocActive() {
       let uPath = /databases/$(database)/documents/users/$(request.auth.uid);
-      let pPath = /databases/$(database)/documents/driverProfiles/$(request.auth.uid);
       return exists(uPath)
         && isActiveDriverData(get(uPath).data)
-        && (!exists(pPath) || get(pPath).data.status == 'active');
+        && isDriverProfileActive(request.auth.uid);
     }
 
     // 🔒 Driver: active non-suspended user with role == 'driver', compatible claim, and active driverProfile (if present).
@@ -205,7 +217,9 @@ service cloud.firestore {
 
     function isApprovedPartner() {
       return isNotSuspended()
-        && request.auth.token.get('role', '') != 'driver'
+        && request.auth.token.get('partnerApproved', false) == true
+        && (!exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('partnerAccessRevoked', false) != true)
         && exists(/databases/$(database)/documents/partners/$(request.auth.uid))
         && isApprovedPartnerData(get(/databases/$(database)/documents/partners/$(request.auth.uid)).data);
     }
@@ -214,30 +228,106 @@ service cloud.firestore {
       return status in ['delivered', 'completed'];
     }
 
-    function isValidCustomerBookingPostAction() {
-      let changed = request.resource.data.diff(resource.data).affectedKeys();
-      let st = resource.data.status;
-      let res = request.resource.data;
-      return (changed.hasOnly(['date','time','rescheduledAt','rescheduledBy'])
-          && st in ['pending', 'confirmed']
-          && isValidOptionalString(res, 'date', 1, 30)
-          && isValidOptionalString(res, 'time', 0, 30))
-        || (changed.hasOnly(['driverRating','driverFeedback','ratedAt'])
-          && isCompletedBookingStatus(st)
-          && res.driverRating is number
-          && res.driverRating >= 1
-          && res.driverRating <= 5
-          && isValidOptionalString(res, 'driverFeedback', 0, 1000))
-        || (changed.hasOnly(['damageClaimed','damageClaimId','damageClaimedAt'])
-          && isCompletedBookingStatus(st)
-          && res.damageClaimed == true
-          && isValidOptionalString(res, 'damageClaimId', 1, 128));
-    }
-
     function isValidDriverBookingPayload(res) {
       return (!('driverLat' in res) || res.driverLat == null || (res.driverLat is number && res.driverLat >= -90 && res.driverLat <= 90))
         && (!('driverLng' in res) || res.driverLng == null || (res.driverLng is number && res.driverLng >= -180 && res.driverLng <= 180))
         && (!('deliveryPhotos' in res) || res.deliveryPhotos == null || isValidList(res.deliveryPhotos, 10));
+    }
+
+    function canCustomerUpdateBooking(uid, cur, res, changed) {
+      let st = cur.get('status', '');
+      return cur.get('customerUid', '') == uid
+        && (
+          (st in ['pending', 'confirmed', 'assigned']
+            && changed.hasOnly(['status','cancelReason','cancelledAt','cancelledBy'])
+            && res.get('status', '') == 'cancelled'
+            && isValidOptionalString(res, 'cancelReason', 0, 500)
+            && (!('cancelledBy' in res) || res.cancelledBy == 'customer')
+            && (!('cancelledAt' in res) || res.cancelledAt is timestamp))
+          || (st in ['pending', 'confirmed']
+            && changed.hasOnly(['date','time','rescheduledAt','rescheduledBy'])
+            && isValidOptionalString(res, 'date', 1, 30)
+            && isValidOptionalString(res, 'time', 0, 30)
+            && (!('rescheduledBy' in res) || res.rescheduledBy == 'customer')
+            && (!('rescheduledAt' in res) || res.rescheduledAt is timestamp))
+          || (isCompletedBookingStatus(st)
+            && (
+              (changed.hasOnly(['driverRating','driverFeedback','ratedAt'])
+                && res.get('driverRating', null) is number
+                && res.driverRating >= 1
+                && res.driverRating <= 5
+                && isValidOptionalString(res, 'driverFeedback', 0, 1000)
+                && (!('ratedAt' in res) || res.ratedAt is timestamp))
+              || (changed.hasOnly(['damageClaimed','damageClaimId','damageClaimedAt'])
+                && res.get('damageClaimed', false) == true
+                && isValidOptionalString(res, 'damageClaimId', 1, 128)
+                && (!('damageClaimedAt' in res) || res.damageClaimedAt is timestamp))
+            ))
+        );
+    }
+
+    function canDriverUpdateBooking(uid, tok, cur, res, changed) {
+      return cur.get('driverUid', '') == uid
+        && (!('role' in tok) || tok.role in ['driver', 'partner'])
+        && changed.hasOnly(['status', 'driverLat', 'driverLng', 'locationUpdatedAt',
+                            'deliveryPhotos', 'deliveryUploadedAt'])
+        && ('status' in cur)
+        && ('status' in res)
+        && isAllowedDriverStep(cur.status, res.status)
+        && isValidDriverBookingPayload(res);
+    }
+
+    function canAdvisorUpdateBooking(tok, cur, res, changed) {
+      return (!('role' in tok) || tok.role in ['advisor', 'manager'])
+        && changed.hasOnly(['status'])
+        && ('status' in res)
+        && ('status' in cur)
+        && res.status != 'delivered'
+        && res.status != 'completed'
+        && !isCompletedBookingStatus(cur.status);
+    }
+
+    function canAdminUpdateBooking(tok, cur, res, changed) {
+      return isAdminTokenIdentity(tok)
+        && ('status' in res)
+        && (res.status != 'delivered' || ('status' in cur && cur.status == 'delivered'))
+        && (res.status != 'completed' || ('status' in cur && cur.status == 'completed'))
+        && !changed.hasAny(['deliveryOtp', 'deliveryOTP', 'driverName', 'driverPhone'])
+        && res.get('driverUid', null) == cur.get('driverUid', null);
+    }
+
+    function isActiveUserDocForBooking(u, uid, allowCust, allowDrv, allowAdv, allowAdm) {
+      return isActiveUserData(u)
+        && (
+          allowCust
+          || allowAdm
+          || (allowAdv && u.get('role', '') in ['advisor', 'manager'])
+          || (allowDrv && u.get('role', '') == 'driver' && isDriverProfileActive(uid))
+        );
+    }
+
+    function checkBookingActorDoc(uid, allowCust, allowDrv, allowAdv, allowAdm) {
+      let uPath = /databases/$(database)/documents/users/$(uid);
+      let hasU = exists(uPath);
+      return (!hasU && (allowCust || allowAdm))
+        || (hasU && isActiveUserDocForBooking(get(uPath).data, uid, allowCust, allowDrv, allowAdv, allowAdm));
+    }
+
+    function canActiveAuthUpdateBooking(uid, tok, cur, res) {
+      let changed = res.diff(cur).affectedKeys();
+      let allowCust = canCustomerUpdateBooking(uid, cur, res, changed);
+      let allowDrv = canDriverUpdateBooking(uid, tok, cur, res, changed);
+      let allowAdv = canAdvisorUpdateBooking(tok, cur, res, changed);
+      let allowAdm = canAdminUpdateBooking(tok, cur, res, changed);
+      return (allowCust || allowDrv || allowAdv || allowAdm)
+        && checkBookingActorDoc(uid, allowCust, allowDrv, allowAdv, allowAdm);
+    }
+
+    function canUpdateBooking() {
+      let auth = request.auth;
+      return auth != null
+        && tokenClaimsActiveFor(auth.token)
+        && canActiveAuthUpdateBooking(auth.uid, auth.token, resource.data, request.resource.data);
     }
 
     function isBookingChatParticipant(b) {
@@ -291,6 +381,16 @@ service cloud.firestore {
 
     function isValidList(listVal, maxSize) {
       return listVal is list && listVal.size() <= maxSize;
+    }
+
+    function isValidOptionalNonNegNumber(data, field) {
+      let v = data.get(field, null);
+      return v == null || (v is number && v >= 0);
+    }
+
+    function isValidOptionalTime(data, field) {
+      let v = data.get(field, null);
+      return v == null || v is timestamp || (v is number && v >= 0);
     }
 
     // Driver status may stay the same (location/photo updates) or advance
@@ -478,6 +578,95 @@ service cloud.firestore {
         && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 0));
     }
 
+    function isValidParcelTracking(data) {
+      return hasOnlyAllowedFields([
+          'driverUid', 'bookingId', 'customerUid', 'lat', 'lng',
+          'heading', 'speed', 'status', 'geohash', 'updatedAt', 'locationUpdatedAt'
+        ])
+        && data.get('driverUid', '') is string
+        && data.get('driverUid', '').size() >= 1
+        && data.get('driverUid', '').size() <= 128
+        && isValidOptionalString(data, 'bookingId', 0, 128)
+        && isValidOptionalString(data, 'customerUid', 0, 128)
+        && isValidOptionalString(data, 'status', 0, 40)
+        && isValidOptionalString(data, 'geohash', 0, 12)
+        && (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && (!('heading' in data) || data.heading == null || (data.heading is number && data.heading >= 0 && data.heading <= 360))
+        && (!('speed' in data) || data.speed == null || (data.speed is number && data.speed >= 0 && data.speed <= 200))
+        && isValidOptionalTime(data, 'updatedAt')
+        && isValidOptionalTime(data, 'locationUpdatedAt');
+    }
+
+    function isValidLegacyDriverSelf(data) {
+      return hasOnlyAllowedFields(['name', 'phone', 'isOnline', 'lat', 'lng', 'locationUpdatedAt', 'updatedAt'])
+        && isValidOptionalString(data, 'name', 0, 100)
+        && isValidOptionalString(data, 'phone', 0, 20)
+        && (!('isOnline' in data) || data.isOnline is bool)
+        && (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && isValidOptionalTime(data, 'locationUpdatedAt')
+        && isValidOptionalTime(data, 'updatedAt');
+    }
+
+    function isValidParcelRiderSelf(data) {
+      return hasOnlyAllowedFields(['name', 'phone', 'vehicleType', 'vehicleNumber', 'online', 'lat', 'lng', 'updatedAt'])
+        && isValidOptionalString(data, 'name', 0, 100)
+        && isValidOptionalString(data, 'phone', 0, 20)
+        && isValidOptionalString(data, 'vehicleType', 0, 60)
+        && isValidOptionalString(data, 'vehicleNumber', 0, 30)
+        && (!('online' in data) || data.online is bool)
+        && (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && isValidOptionalTime(data, 'updatedAt');
+    }
+
+    function isValidAdvisorLeadUpdate(data) {
+      let validStatuses = [
+        'new', 'incomplete', 'unverified_attempt', 'contacted', 'follow_up',
+        'quotation_sent', 'quoted', 'negotiation', 'converted', 'booked',
+        'rejected', 'not_reachable', 'closed', 'lost', 'assigned'
+      ];
+      return onlyFields([
+          'status', 'leadStatus', 'notes', 'followUpNotes', 'history',
+          'followUpAt', 'lostReason', 'terminalReason', 'lostAtMs',
+          'quotedAmount', 'bookedValue', 'bookedAtMs', 'convertedAtMs',
+          'firstContactAtMs', 'lastContactAt', 'updatedAt', 'updatedAtMs',
+          'updatedBy', 'tierManual', 'assignedAdvisorEmail', 'assignedAdvisorUid',
+          'assignedTo', 'assignedPartnerId', 'assignedPartnerName',
+          'assignedAt', 'partnerAssignedAtMs', 'bookingId', 'projectId'
+        ])
+        && noneOfFields(['uid', 'phoneVerified', 'verificationStatus', 'createdAt', 'createdAtMs', 'phone', 'email'])
+        && (!('status' in data) || data.status in validStatuses)
+        && (!('leadStatus' in data) || data.leadStatus in validStatuses)
+        && isValidOptionalString(data, 'notes', 0, 5000)
+        && isValidOptionalString(data, 'followUpNotes', 0, 1000)
+        && (!('history' in data) || data.history == null || isValidList(data.history, 100))
+        && isValidOptionalTime(data, 'followUpAt')
+        && isValidOptionalString(data, 'lostReason', 0, 500)
+        && isValidOptionalString(data, 'terminalReason', 0, 500)
+        && isValidOptionalNonNegNumber(data, 'lostAtMs')
+        && (!('quotedAmount' in data) || data.quotedAmount == null || (data.quotedAmount is number && data.quotedAmount >= 0 && data.quotedAmount <= 100000000))
+        && (!('bookedValue' in data) || data.bookedValue == null || (data.bookedValue is number && data.bookedValue >= 0 && data.bookedValue <= 100000000))
+        && isValidOptionalNonNegNumber(data, 'bookedAtMs')
+        && isValidOptionalNonNegNumber(data, 'convertedAtMs')
+        && isValidOptionalNonNegNumber(data, 'firstContactAtMs')
+        && isValidOptionalTime(data, 'lastContactAt')
+        && isValidOptionalTime(data, 'updatedAt')
+        && isValidOptionalNonNegNumber(data, 'updatedAtMs')
+        && isValidOptionalString(data, 'updatedBy', 0, 128)
+        && (!('tierManual' in data) || data.tierManual == null || data.tierManual in ['hot', 'warm', 'cold', 'junk'])
+        && isValidOptionalString(data, 'assignedAdvisorEmail', 0, 200)
+        && isValidOptionalString(data, 'assignedAdvisorUid', 0, 128)
+        && isValidOptionalString(data, 'assignedTo', 0, 200)
+        && isValidOptionalString(data, 'assignedPartnerId', 0, 128)
+        && isValidOptionalString(data, 'assignedPartnerName', 0, 200)
+        && isValidOptionalTime(data, 'assignedAt')
+        && isValidOptionalNonNegNumber(data, 'partnerAssignedAtMs')
+        && isValidOptionalString(data, 'bookingId', 0, 128)
+        && isValidOptionalString(data, 'projectId', 0, 128);
+    }
+
     // USERS
     // Saved addresses (My Bookings → Addresses; chips in the booking form). Owner only.
     // Was missing entirely, so every save was refused (UAT Oct 2026).
@@ -556,7 +745,7 @@ service cloud.firestore {
               'totalCommissionEarned', 'commissionPending', 'commissionPayable',
               'totalCommissionPaid', 'totalReferralRevenue', 'totalEnquiries',
               'totalConvertedBookings', 'totalCompletedBookings', 'totalCancelledBookings',
-              'partnerStatus', 'agreementStatus'
+              'partnerStatus', 'agreementStatus', 'partnerAccessRevoked', 'partnerApproved'
             ]));
 
       allow update: if isAdmin()
@@ -572,7 +761,7 @@ service cloud.firestore {
               'totalCommissionEarned', 'commissionPending', 'commissionPayable',
               'totalCommissionPaid', 'totalReferralRevenue', 'totalEnquiries',
               'totalConvertedBookings', 'totalCompletedBookings', 'totalCancelledBookings',
-              'partnerStatus', 'agreementStatus'
+              'partnerStatus', 'agreementStatus', 'partnerAccessRevoked', 'partnerApproved'
             ]));
 
       allow delete: if isAdmin();
@@ -653,46 +842,18 @@ service cloud.firestore {
         // assigned only through adminAssignDriver (eligibility + schedule lock).
         && request.resource.data.get('driverUid', null) == null;
 
-      // 🔒 Release 1: customers may cancel only before the move starts, and
-      // may reschedule/rate/claim only allowed fields; assigned drivers may
-      // only touch job-execution fields and advance one step (assigned → packing → transit).
-      allow update: if isAuth()
-        && tokenClaimsActive()
-        && (
-          (resource.data.get('customerUid', '') == request.auth.uid
-            && (
-              (onlyFields(['status','cancelReason','cancelledAt','cancelledBy'])
-                && request.resource.data.status == 'cancelled'
-                && resource.data.status in ['pending', 'confirmed', 'assigned']
-                && isValidOptionalString(request.resource.data, 'cancelReason', 0, 500))
-              || isValidCustomerBookingPostAction()
-            )
-            && userDocNotSuspended())
-          || ((!('role' in request.auth.token) || request.auth.token.role in ['driver', 'partner'])
-            && resource.data.get('driverUid', '') == request.auth.uid
-            && onlyFields(['status', 'driverLat', 'driverLng', 'locationUpdatedAt',
-                           'deliveryPhotos', 'deliveryUploadedAt'])
-            && isAllowedDriverStep(resource.data.status, request.resource.data.status)
-            && isValidDriverBookingPayload(request.resource.data)
-            && isDriverDocActive())
-        );
-
-      // 🔒 Release 1 + Hardening: advisors may change status only (never 'delivered' or 'completed',
-      // and cannot mutate already-terminal delivered/completed bookings).
-      allow update: if isAdvisor()
-        && onlyFields(['status'])
-        && request.resource.data.status != 'delivered'
-        && request.resource.data.status != 'completed'
-        && !isCompletedBookingStatus(resource.data.status);
+      // 🔒 Release 1 + Hardening (single consolidated update rule to keep
+      // denied updates well under Firestore's 1,000-expression evaluation cap):
+      //   - Customers: cancel before move starts, or reschedule/rate/claim allowed fields.
+      //   - Assigned drivers: active driver doc/profile, job-execution fields only,
+      //     single-step transitions (assigned → packing → transit).
+      //   - Advisors: active advisor/manager doc, status-only, never 'delivered' or
+      //     'completed', and cannot mutate already-terminal delivered/completed bookings.
+      //   - Admins: verified admin claim or owner email, full edit rights EXCEPT moving a
+      //     booking into 'delivered' or 'completed' (server-only via verifyCompletionOtp /
+      //     adminCompleteBooking) and immutable OTP/driver assignment fields (adminAssignDriver).
+      allow update: if canUpdateBooking();
       allow delete: if isAdmin();
-      // Admins keep full edit rights EXCEPT moving a booking into "delivered":
-      // that happens only server-side (verifyCompletionOtp, or the explicit
-      // admin-only emergency override adminCompleteBooking, which records a reason).
-      allow update: if isAdmin()
-        && (request.resource.data.status != 'delivered' || resource.data.status == 'delivered')
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['deliveryOtp', 'deliveryOTP', 'driverName', 'driverPhone'])
-        // driver fields are server-only (adminAssignDriver), like 'delivered'
-        && request.resource.data.get('driverUid', null) == resource.data.get('driverUid', null);
     }
 
     // BOOKINGS SUBCOLLECTIONS — Server-only writes; readable by staff and booking participants
@@ -801,11 +962,17 @@ service cloud.firestore {
         && request.resource.data.driverUid is string
         && request.resource.data.driverUid.size() >= 1
         && request.resource.data.driverUid.size() <= 128
+        && request.resource.data.bookingDocId is string
+        && request.resource.data.bookingDocId.size() >= 1
+        && request.resource.data.bookingDocId.size() <= 128
+        && exists(/databases/$(database)/documents/bookings/$(request.resource.data.bookingDocId))
+        && get(/databases/$(database)/documents/bookings/$(request.resource.data.bookingDocId)).data.customerUid == request.auth.uid
+        && isCompletedBookingStatus(get(/databases/$(database)/documents/bookings/$(request.resource.data.bookingDocId)).data.status)
+        && get(/databases/$(database)/documents/bookings/$(request.resource.data.bookingDocId)).data.get('driverUid', '') == request.resource.data.driverUid
         && request.resource.data.rating is number
         && request.resource.data.rating >= 1
         && request.resource.data.rating <= 5
         && isValidOptionalString(request.resource.data, 'bookingId', 1, 128)
-        && isValidOptionalString(request.resource.data, 'bookingDocId', 1, 128)
         && isValidOptionalString(request.resource.data, 'feedback', 0, 1000)
         && isValidOptionalString(request.resource.data, 'comment', 0, 1000);
       allow read: if isAdmin() || (isDriver() && resource.data.driverUid == request.auth.uid);
@@ -848,11 +1015,12 @@ service cloud.firestore {
         && (!('processedAt' in request.resource.data) || request.resource.data.processedAt == null)
         && (!('processedBy' in request.resource.data) || request.resource.data.processedBy == null)
         && request.resource.data.requestId is string && request.resource.data.requestId.size() >= 1 && request.resource.data.requestId.size() <= 80
-        && request.resource.data.firstName is string && request.resource.data.firstName.size() <= 50
-        && request.resource.data.lastName is string && request.resource.data.lastName.size() <= 50
-        && request.resource.data.email is string && request.resource.data.email.size() <= 100
-        && request.resource.data.phone is string && request.resource.data.phone.size() <= 20
+        && request.resource.data.firstName is string && request.resource.data.firstName.size() >= 1 && request.resource.data.firstName.size() <= 50
+        && request.resource.data.lastName is string && request.resource.data.lastName.size() >= 1 && request.resource.data.lastName.size() <= 50
+        && request.resource.data.email is string && request.resource.data.email.size() >= 3 && request.resource.data.email.size() <= 100
+        && request.resource.data.phone is string && request.resource.data.phone.size() >= 1 && request.resource.data.phone.size() <= 20
         && (!('reason' in request.resource.data) || request.resource.data.reason == null || (request.resource.data.reason is string && request.resource.data.reason.size() <= 1000))
+        && ((request.resource.data.createdAt is int && request.resource.data.createdAt >= 0) || request.resource.data.createdAt is timestamp)
         && request.resource.data.status == 'Pending';
       allow read, update, delete: if isAdmin();
     }
@@ -870,10 +1038,7 @@ service cloud.firestore {
     match /drivers/{driverUid} {
       allow read: if isAdmin() || isAdvisor() || (isDriver() && request.auth.uid == driverUid);
       allow create, update: if isAdmin()
-        || (isDriver() && request.auth.uid == driverUid
-            && request.resource.data.keys().size() <= 20
-            && isValidOptionalString(request.resource.data, 'name', 0, 100)
-            && isValidOptionalString(request.resource.data, 'phone', 0, 20));
+        || (isDriver() && request.auth.uid == driverUid && isValidLegacyDriverSelf(request.resource.data));
       allow delete: if isAdmin();
     }
 
@@ -977,7 +1142,7 @@ service cloud.firestore {
     match /leads/{leadId} {
       allow create: if false;
       allow read: if isAdmin() || isAdvisor() || (isActiveUser() && resource.data.uid == request.auth.uid);
-      allow update: if isAdmin() || isAdvisor();   // owner + sales/ops staff (PackZen Leads app)
+      allow update: if isAdmin() || (isAdvisor() && isValidAdvisorLeadUpdate(request.resource.data));   // owner + sales/ops staff (PackZen Leads app)
       allow delete: if false;
     }
 
@@ -985,7 +1150,14 @@ service cloud.firestore {
     // Written by Cloud Functions; admins read and update status/notes only.
     match /opportunities/{id} {
       allow create: if false;
-      allow read, update: if isAdmin() || isAdvisor();   // owner + sales/ops staff (PackZen Leads app)
+      allow read: if isAdmin() || isAdvisor();   // owner + sales/ops staff (PackZen Leads app)
+      allow update: if isAdmin()
+        || (isAdvisor()
+            && onlyFields(['status', 'handledAtMs', 'notes', 'updatedAtMs'])
+            && (!('status' in request.resource.data) || request.resource.data.status in ['new', 'replied', 'skip'])
+            && isValidOptionalString(request.resource.data, 'notes', 0, 2000)
+            && isValidOptionalNonNegNumber(request.resource.data, 'handledAtMs')
+            && isValidOptionalNonNegNumber(request.resource.data, 'updatedAtMs'));
       allow delete: if isAdmin();
     }
     match /prospects/{placeId} {
@@ -1089,7 +1261,14 @@ service cloud.firestore {
         && request.resource.data.message is string && request.resource.data.message.size() <= 2000
         && (!('partnerName' in request.resource.data) || request.resource.data.partnerName == null || (request.resource.data.partnerName is string && request.resource.data.partnerName.size() <= 150));
       allow read: if isAdmin() || isAdvisor() || (isAuth() && isNotSuspended() && resource.data.partnerId == request.auth.uid);
-      allow update: if isAdmin() || (isAdvisor() && onlyFields(['status', 'resolvedAt', 'resolvedBy', 'adminNotes', 'updatedAt']));
+      allow update: if isAdmin()
+        || (isAdvisor()
+            && onlyFields(['status', 'resolvedAt', 'resolvedBy', 'adminNotes', 'updatedAt'])
+            && (!('status' in request.resource.data) || request.resource.data.status in ['open', 'in_progress', 'resolved', 'closed'])
+            && isValidOptionalString(request.resource.data, 'adminNotes', 0, 2000)
+            && isValidOptionalString(request.resource.data, 'resolvedBy', 0, 128)
+            && isValidOptionalTime(request.resource.data, 'resolvedAt')
+            && isValidOptionalTime(request.resource.data, 'updatedAt'));
       allow delete: if false;
     }
     match /supportRequests/{requestId} {
@@ -1114,8 +1293,17 @@ service cloud.firestore {
       allow read: if isAdmin() || isAdvisor()
         || (isDriver() && resource.data.get('driverUid', '') == request.auth.uid)
         || (isAuth() && isNotSuspended() && resource.data.get('customerUid', '') == request.auth.uid);
-      allow create, update: if isAdmin()
-        || (isDriver() && request.resource.data.get('driverUid', '') == request.auth.uid && request.resource.data.keys().size() <= 20);
+      allow create: if isAdmin()
+        || (isDriver()
+            && request.resource.data.get('driverUid', '') == request.auth.uid
+            && isValidParcelTracking(request.resource.data));
+      allow update: if isAdmin()
+        || (isDriver()
+            && resource.data.get('driverUid', '') == request.auth.uid
+            && request.resource.data.get('driverUid', '') == resource.data.get('driverUid', '')
+            && (!('bookingId' in resource.data) || request.resource.data.get('bookingId', null) == resource.data.get('bookingId', null))
+            && (!('customerUid' in resource.data) || request.resource.data.get('customerUid', null) == resource.data.get('customerUid', null))
+            && isValidParcelTracking(request.resource.data));
       allow delete: if isAdmin();
     }
 
@@ -1126,7 +1314,8 @@ service cloud.firestore {
 
     match /parcelRiders/{riderId} {
       allow read: if isAdmin() || isAdvisor() || (isDriver() && request.auth.uid == riderId);
-      allow create, update: if isAdmin() || (isDriver() && request.auth.uid == riderId && request.resource.data.keys().size() <= 20);
+      allow create, update: if isAdmin()
+        || (isDriver() && request.auth.uid == riderId && isValidParcelRiderSelf(request.resource.data));
       allow delete: if isAdmin();
     }
 
@@ -1271,9 +1460,12 @@ service cloud.firestore {
     }
 
     // PackZen 3.0 Partner ID Management, Payouts & Internal Booking Audit Trails
+    // B-11: Raw partner KYC & bank records are strictly server-only (Admin SDK callables:
+    // submitPartnerKyc, updatePartnerKycDetails, getOwnPartnerKycSummary, adminGetPartnerKyc, adminListPartners).
+    // Direct client reads and writes are denied for ALL roles — including admins, advisors, drivers, and partners —
+    // so every sensitive access is authorized server-side and immutably audit-logged.
     match /partnerPrivate/{partnerDocId} {
-      allow read: if isAdmin() || (isAuth() && isNotSuspended() && (request.auth.uid == partnerDocId || (resource != null && resource.data.uid == request.auth.uid)));
-      allow write: if false;
+      allow read, write: if false;
     }
     match /partnerIdIndex/{partnerId} {
       allow read: if isAdmin() || isAdvisor();

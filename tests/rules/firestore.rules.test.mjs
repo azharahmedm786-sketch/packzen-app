@@ -43,6 +43,7 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   for (const id of ["c_selfconfirm", "c_reopen", "c_total", "c_read", "c_rate", "c_damage", "c_resched_pending_nostatus"])
     await seed(`bookings/${id}`, booking({ status: id === "c_selfconfirm" || id === "c_resched_pending_nostatus" ? "pending" : id === "c_reopen" ? "cancelled" : id === "c_rate" || id === "c_damage" ? "delivered" : "confirmed" }));
   await seed("bookings/c_resched_confirmed_legacy", booking({ status: "confirmed" }));
+  await seed("bookings/c_rate_drv", booking({ status: "delivered", driverUid: "drv1" }));
   await seed("bookings/other", booking({ customerUid: "cust2", total: 9000 }));
   await seed("bookings/paidNoUid", { paymentId: "pay_1", status: "confirmed", total: 500 });
   // Driver bookings.
@@ -79,7 +80,7 @@ const cust2 = fs("cust2", "c2@example.com");
 const drv = fs("drv1", "d1@example.com");
 const drv2 = fs("drv2", "d2@example.com");
 const adv = fs("adv1", "a1@example.com");
-const ptr = fs("ptr1", "p1@example.com");
+const ptr = env.authenticatedContext("ptr1", { email: "p1@example.com", email_verified: true, role: "partner", partnerApproved: true }).firestore();
 const anon = env.unauthenticatedContext().firestore();
 const admin = fs("admin1", "azharahmedm786@gmail.com", true);
 const now = new Date();
@@ -301,7 +302,16 @@ await t("K6", "Customer posts a chat message on own booking", true, () => addDoc
 await t("K7", "Partner registration creates a pending partner doc", true, () => setDoc(doc(fs("ptrNew", "pn@example.com", false), "partners/ptrNew"), { verificationStatus: "pending", agreementAccepted: true, walletBalance: 0, pendingEarnings: 0, totalEarnings: 0 }));
 await t("K7b", "Partner registration without agreementAccepted is denied", false, () => setDoc(doc(fs("ptrNew2", "pn2@example.com", false), "partners/ptrNew2"), { verificationStatus: "pending", walletBalance: 0, pendingEarnings: 0, totalEarnings: 0 }));
 await t("K8", "Partner self-approves KYC", false, () => updateDoc(doc(fs("ptrPending", "pp@example.com"), "partners/ptrPending"), { verificationStatus: "approved" }));
-await t("K9", "Customer creates a driverRating", true, () => addDoc(collection(cust, "driverRatings"), { customerUid: "cust1", driverUid: "drv1", rating: 5 }));
+await t("K9", "Customer creates a driverRating for own completed booking matching driverUid", true, () => addDoc(collection(cust, "driverRatings"), { customerUid: "cust1", driverUid: "drv1", bookingDocId: "c_rate_drv", rating: 5 }));
+await t("K9b", "Customer CANNOT create driverRating without bookingDocId", false, () => addDoc(collection(cust, "driverRatings"), { customerUid: "cust1", driverUid: "drv1", rating: 5 }));
+await t("K9c", "Customer CANNOT create driverRating for non-completed booking", false, () => addDoc(collection(cust, "driverRatings"), { customerUid: "cust1", driverUid: "drv1", bookingDocId: "c_deliver", rating: 5 }));
+await t("K9d", "Customer CANNOT create driverRating with mismatched driverUid", false, () => addDoc(collection(cust, "driverRatings"), { customerUid: "cust1", driverUid: "drv2", bookingDocId: "c_rate_drv", rating: 5 }));
+await t("K9e", "Customer CANNOT create driverRating for another customer's booking", false, () => addDoc(collection(cust2, "driverRatings"), { customerUid: "cust2", driverUid: "drv1", bookingDocId: "c_rate_drv", rating: 5 }));
+await t("A17b", "Verified admin CANNOT transition non-completed booking directly into completed", false, () => updateDoc(doc(admin, "bookings/a_deliver"), { status: "completed" }));
+await t("B2.badBy", "Customer CANNOT spoof cancelledBy on cancel", false, () => updateDoc(doc(cust, "bookings/c_cancel_confirmed"), { status: "cancelled", cancelReason: "x", cancelledAt: now, cancelledBy: "admin" }));
+await t("B6.badTs", "Customer CANNOT set non-timestamp rescheduledAt", false, () => updateDoc(doc(cust, "bookings/c_resched_confirmed"), { date: "2030-01-15", time: "", rescheduledAt: "fake", rescheduledBy: "customer" }));
+await t("L5", "Driver CANNOT set arbitrary status/avgRating on legacy drivers/{uid}", false, () => updateDoc(doc(drv, "drivers/drv1"), { avgRating: 5, status: "approved" }));
+await t("DR5", "Account deletion rejects empty firstName or negative createdAt", false, () => addDoc(collection(anon, "accountDeletionRequests"), { requestId: "r2", firstName: "", lastName: "b", email: "a@example.com", phone: "1", status: "Pending", createdAt: -1 }));
 
 /* ── Business Ecosystem (Projects, Ledger, Prospects, Scenario) ───── */
 await env.withSecurityRulesDisabled(async (ctx) => {
@@ -361,10 +371,14 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   await setDoc(doc(f, "bookingAuditLogs/audit_1"), { bookingId: "c_read", action: "internal_booking_created", timestampMs: 1 });
 });
 await t("P1", "Partner cannot forge own partnerId or commission totals", false, () => updateDoc(doc(ptr, "partners/ptr1"), { partnerId: "PZP-2026-999999", totalCommissionPaid: 50000 }));
-await t("P2", "Partner reads own partnerPrivate KYC/bank doc", true, () => getDoc(doc(ptr, "partnerPrivate/ptr1")));
+await t("P2", "B-11: Partner cannot directly read partnerPrivate KYC/bank doc (server callable only)", false, () => getDoc(doc(ptr, "partnerPrivate/ptr1")));
 await t("P3", "Advisor cannot read partnerPrivate bank/PAN doc", false, () => getDoc(doc(adv, "partnerPrivate/ptr1")));
 await t("P4", "Another user cannot read partnerPrivate bank/PAN doc", false, () => getDoc(doc(cust, "partnerPrivate/ptr1")));
-await t("P5", "Admin reads partnerPrivate doc", true, () => getDoc(doc(admin, "partnerPrivate/ptr1")));
+await t("P5", "B-11: Admin cannot directly read partnerPrivate doc (must use audited server callable)", false, () => getDoc(doc(admin, "partnerPrivate/ptr1")));
+await t("P5b", "B-11: Driver cannot read partnerPrivate KYC/bank doc", false, () => getDoc(doc(drv, "partnerPrivate/ptr1")));
+await t("P5c", "B-11: Unauthenticated user cannot read partnerPrivate KYC/bank doc", false, () => getDoc(doc(anon, "partnerPrivate/ptr1")));
+await t("P5d", "B-11: Partner cannot write partnerPrivate directly", false, () => setDoc(doc(ptr, "partnerPrivate/ptr1"), { panNumber: "FAKE" }));
+await t("P5e", "B-11: Admin cannot write partnerPrivate directly", false, () => setDoc(doc(admin, "partnerPrivate/ptr1"), { panNumber: "FAKE" }));
 await t("P6", "Partner reads own partnerPayouts doc", true, () => getDoc(doc(ptr, "partnerPayouts/pay_own")));
 await t("P7", "Partner cannot read another partner's payout doc", false, () => getDoc(doc(ptr, "partnerPayouts/pay_other")));
 await t("P8", "Client/Admin cannot write bookingAuditLogs or partnerPayouts directly", false, () => setDoc(doc(admin, "bookingAuditLogs/audit_fake"), { action: "tamper" }));

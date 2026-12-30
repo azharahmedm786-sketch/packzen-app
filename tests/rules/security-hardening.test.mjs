@@ -22,6 +22,8 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   await setDoc(doc(db, "users/cust_susp"), { role: "customer", accountStatus: "suspended", disabled: true });
   await setDoc(doc(db, "users/drv1"), { role: "driver" });
   await setDoc(doc(db, "driverProfiles/drv1"), { status: "active" });
+  await setDoc(doc(db, "users/drv2"), { role: "driver" });
+  await setDoc(doc(db, "driverProfiles/drv2"), { status: "active" });
   await setDoc(doc(db, "users/drv_susp"), { role: "driver" });
   await setDoc(doc(db, "driverProfiles/drv_susp"), { status: "suspended" });
   await setDoc(doc(db, "partners/ptr1"), { verificationStatus: "approved", partnerStatus: "active", active: true });
@@ -29,6 +31,18 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   await setDoc(doc(db, "partners/ptr_revoked"), { verificationStatus: "approved", partnerStatus: "active", active: true, partnerAccessRevoked: true });
   await setDoc(doc(db, "users/drv_old_ptr"), { role: "driver", email: "azhar.ahamed7866@gmail.com" });
   await setDoc(doc(db, "partners/drv_old_ptr"), { verificationStatus: "approved", partnerStatus: "active", active: true, email: "azhar.ahamed7866@gmail.com" });
+  await setDoc(doc(db, "users/dual_approved"), { role: "driver" });
+  await setDoc(doc(db, "driverProfiles/dual_approved"), { status: "active" });
+  await setDoc(doc(db, "partners/dual_approved"), { verificationStatus: "approved", partnerStatus: "active", active: true });
+  await setDoc(doc(db, "users/dual_unapproved"), { role: "driver" });
+  await setDoc(doc(db, "driverProfiles/dual_unapproved"), { status: "active" });
+  await setDoc(doc(db, "partners/dual_unapproved"), { verificationStatus: "pending", partnerStatus: "pending_review" });
+  await setDoc(doc(db, "users/dual_suspended"), { role: "driver" });
+  await setDoc(doc(db, "driverProfiles/dual_suspended"), { status: "active" });
+  await setDoc(doc(db, "partners/dual_suspended"), { verificationStatus: "approved", partnerStatus: "suspended", active: true });
+  await setDoc(doc(db, "users/dual_revoked_user"), { role: "driver", partnerAccessRevoked: true });
+  await setDoc(doc(db, "driverProfiles/dual_revoked_user"), { status: "active" });
+  await setDoc(doc(db, "partners/dual_revoked_user"), { verificationStatus: "approved", partnerStatus: "active", active: true });
   await setDoc(doc(db, "users/mgr1"), { role: "manager", email: "mgr@packzenblr.in" });
 
   await setDoc(doc(db, "settings/billing"), { prefix: "PKZ", taxRate: 18 });
@@ -47,6 +61,11 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   await setDoc(doc(db, "bookings/bk_ptr1"), { customerUid: "cust1", assignedPartnerId: "ptr1", status: "confirmed", total: 3000 });
   await setDoc(doc(db, "bookings/bk_drv_old_ptr"), { customerUid: "cust1", assignedPartnerId: "drv_old_ptr", status: "confirmed", total: 3000 });
   await setDoc(doc(db, "bookings/bk_ptr_revoked"), { customerUid: "cust1", assignedPartnerId: "ptr_revoked", status: "confirmed", total: 3000 });
+  await setDoc(doc(db, "bookings/bk_dual_partner"), { customerUid: "cust1", assignedPartnerId: "dual_approved", status: "confirmed", total: 3500 });
+  await setDoc(doc(db, "bookings/bk_dual_driver"), { customerUid: "cust1", driverUid: "dual_approved", status: "assigned", total: 3500 });
+  await setDoc(doc(db, "bookings/bk_dual_unapproved"), { customerUid: "cust1", assignedPartnerId: "dual_unapproved", status: "confirmed", total: 3500 });
+  await setDoc(doc(db, "bookings/bk_dual_suspended"), { customerUid: "cust1", assignedPartnerId: "dual_suspended", status: "confirmed", total: 3500 });
+  await setDoc(doc(db, "bookings/bk_dual_revoked_user"), { customerUid: "cust1", assignedPartnerId: "dual_revoked_user", status: "confirmed", total: 3500 });
   await setDoc(doc(db, "dispatch_offers/do_drv_old_ptr"), { bookingId: "bk_drv_old_ptr", partnerId: "drv_old_ptr", status: "offered" });
   await setDoc(doc(db, "parcelTracking/drv1_job1"), { driverUid: "drv1", customerUid: "cust1", lat: 12.97, lng: 77.59 });
   await setDoc(doc(db, "broadcasts/b1"), { title: "Crew Alert", message: "Peak hour" });
@@ -63,6 +82,7 @@ const advSusp = fsCtx("adv_susp", { email: "advs@packzenblr.in", email_verified:
 const cust1 = fsCtx("cust1", { email: "c1@example.com", email_verified: true });
 const custSusp = fsCtx("cust_susp", { email: "cs@example.com", email_verified: true });
 const drv1 = fsCtx("drv1", { email: "d1@example.com", email_verified: true, role: "driver" });
+const drv2 = fsCtx("drv2", { email: "d2@example.com", email_verified: true, role: "driver" });
 const drvSusp = fsCtx("drv_susp", { email: "ds@example.com", email_verified: true, role: "driver" });
 const drvOldPtr = fsCtx("drv_old_ptr", { email: "azhar.ahamed7866@gmail.com", email_verified: true, role: "driver" });
 const ptr1 = fsCtx("ptr1", { email: "p1@example.com", email_verified: true });
@@ -161,6 +181,12 @@ await check("SH-19", "Customer CANNOT read broadcasts or cross-driver parcelTrac
 await check("SH-20", "Driver cannot overwrite another driver's parcelTracking doc", false, () =>
   updateDoc(doc(drvSusp, "parcelTracking/drv1_job1"), { lat: 0 })
 );
+await check("SH-20b", "ACTIVE driver cannot hijack another driver's parcelTracking doc by overwriting driverUid", false, () =>
+  updateDoc(doc(drv2, "parcelTracking/drv1_job1"), { driverUid: "drv2", lat: 0 })
+);
+await check("SH-20c", "Assigned active driver CAN update own parcelTracking coords within bounds", true, () =>
+  updateDoc(doc(drv1, "parcelTracking/drv1_job1"), { lat: 12.98, lng: 77.60 })
+);
 await check("SH-21", "Customer CAN read own invoice in invoices/{id}; advisor cannot set booking status='completed'", true, async () => {
   await getDoc(doc(cust1, "invoices/inv1"));
 });
@@ -181,19 +207,47 @@ await check("SH-25", "Public loadReviewsPublic filtered query (status=='approved
   if (!blocked) throw new Error("Unfiltered public reviews list must be denied");
 });
 
-// 6. Driver-vs-Partner isolation (isApprovedPartner())
-await check("SH-26", "User with claim role='driver' and old active partners doc DENIED partner booking read", false, () =>
+// 6. Driver-vs-Partner isolation (B-02 Option A: separate partnerApproved capability claim)
+await check("SH-26", "User with claim role='driver' (no partnerApproved) and old active partners doc DENIED partner booking read", false, () =>
   getDoc(doc(drvOldPtr, "bookings/bk_drv_old_ptr"))
 );
-await check("SH-27", "User with claim role='driver' and old active partners doc DENIED partner dispatch_offer read", false, () =>
+await check("SH-27", "User with claim role='driver' (no partnerApproved) and old active partners doc DENIED partner dispatch_offer read", false, () =>
   getDoc(doc(drvOldPtr, "dispatch_offers/do_drv_old_ptr"))
 );
-await check("SH-28", "Partner with partnerAccessRevoked=true DENIED partner booking read", false, () =>
-  getDoc(doc(ptrRevoked, "bookings/bk_ptr_revoked"))
+await check("SH-28", "Partner with partnerAccessRevoked=true (even with stale partnerApproved=true) DENIED partner booking read", false, () =>
+  getDoc(doc(fsCtx("ptr_revoked", { email: "pr@example.com", email_verified: true, role: "partner", partnerApproved: true }), "bookings/bk_ptr_revoked"))
 );
-await check("SH-29", "Active approved partner (non-driver) CAN read assigned partner booking", true, () =>
-  getDoc(doc(ptr1, "bookings/bk_ptr1"))
+await check("SH-29", "Active approved partner-only (partnerApproved=true) CAN read assigned partner booking", true, () =>
+  getDoc(doc(fsCtx("ptr1", { email: "p1@example.com", email_verified: true, role: "partner", partnerApproved: true }), "bookings/bk_ptr1"))
 );
+await check("SH-29b", "B-02: Approved dual partner+driver (role='driver' + partnerApproved=true) CAN read partner booking AND driver booking", true, async () => {
+  const dual = fsCtx("dual_approved", { email: "da@example.com", email_verified: true, role: "driver", partnerApproved: true });
+  await getDoc(doc(dual, "bookings/bk_dual_partner"));
+  await getDoc(doc(dual, "bookings/bk_dual_driver"));
+});
+await check("SH-29c", "B-02: Unapproved partner+driver (stale partnerApproved=true, verificationStatus=pending) DENIED partner booking read", false, () =>
+  getDoc(doc(fsCtx("dual_unapproved", { email: "du@example.com", email_verified: true, role: "driver", partnerApproved: true }), "bookings/bk_dual_unapproved"))
+);
+await check("SH-29d", "B-02: Suspended partner+driver (stale partnerApproved=true, partnerStatus=suspended) DENIED partner booking read", false, () =>
+  getDoc(doc(fsCtx("dual_suspended", { email: "ds@example.com", email_verified: true, role: "driver", partnerApproved: true }), "bookings/bk_dual_suspended"))
+);
+await check("SH-29e", "B-02: Revoked user partnerAccessRevoked=true (stale partnerApproved=true) DENIED partner booking read", false, () =>
+  getDoc(doc(fsCtx("dual_revoked_user", { email: "dru@example.com", email_verified: true, role: "driver", partnerApproved: true }), "bookings/bk_dual_revoked_user"))
+);
+await check("SH-29f", "B-02: Partner CANNOT self-grant partnerApproved or clear partnerAccessRevoked on partners/{uid}", false, async () => {
+  const ptr = fsCtx("ptr_revoked", { email: "pr@example.com", email_verified: true, role: "partner", partnerApproved: true });
+  let blocked1 = false;
+  try { await updateDoc(doc(ptr, "partners/ptr_revoked"), { partnerAccessRevoked: false }); } catch (_) { blocked1 = true; }
+  if (!blocked1) throw new Error("partnerAccessRevoked self-update must be denied");
+  await updateDoc(doc(ptr, "partners/ptr_revoked"), { partnerApproved: true });
+});
+await check("SH-29g", "B-02: User CANNOT self-grant partnerApproved or clear partnerAccessRevoked on users/{uid}", false, async () => {
+  const usr = fsCtx("dual_revoked_user", { email: "dru@example.com", email_verified: true, role: "driver", partnerApproved: true });
+  let blocked1 = false;
+  try { await updateDoc(doc(usr, "users/dual_revoked_user"), { partnerAccessRevoked: false }); } catch (_) { blocked1 = true; }
+  if (!blocked1) throw new Error("users.partnerAccessRevoked self-update must be denied");
+  await updateDoc(doc(usr, "users/dual_revoked_user"), { partnerApproved: true });
+});
 
 // 7. Leads customer own-read & write isolation
 await check("SH-30", "Active customer CAN read and query own lead docs", true, async () => {
