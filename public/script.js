@@ -48,12 +48,12 @@ const MOVE_TYPE_CONFIG = {
     sizeLabel: "House Type",
     icon: "🏠",
     sizes: [
-      { icon: "🏠", label: "1 RK", sub: "Studio", value: "2500" },
-      { icon: "🏡", label: "1 BHK", sub: "Small", value: "4500" },
+      { icon: "🏠", label: "1 RK", sub: "Studio", value: "2150" },
+      { icon: "🏡", label: "1 BHK", sub: "Small", value: "4200" },
       { icon: "🏘️", label: "2 BHK", sub: "Medium", value: "6500" },
-      { icon: "🏰", label: "3 BHK", sub: "Large", value: "8500" },
-      { icon: "🏯", label: "4 BHK", sub: "X-Large", value: "10500" },
-      { icon: "🌇", label: "Villa", sub: "Premium", value: "13500" }
+      { icon: "🏰", label: "3 BHK", sub: "Large", value: "9100" },
+      { icon: "🏯", label: "4 BHK", sub: "X-Large", value: "11000" },
+      { icon: "🌇", label: "Villa", sub: "Premium", value: "14000" }
     ]
   },
   office: {
@@ -743,7 +743,7 @@ function syncQuoteSummary() {
         set("qsumPkgBase", rupee(b.packingBasePrice));
         set("qsumPkgCartons", rupee(b.packingCartonCharge));
         set("qsumPkgSubtotal", rupee(b.packingTaxableSubtotal));
-        set("qsumPkgGst", b.gstEnabled && b.gstPercent > 0 ? `${rupee(b.packingTaxAmount)} (${b.gstPercent}%)` : "₹0 (per Admin GST setting)");
+        set("qsumPkgGst", b.gstEnabled && b.gstPercent > 0 ? `${rupee(b.packingTaxAmount)} (${b.gstPercent}%)` : "₹0");
       }
     }
 
@@ -923,11 +923,6 @@ window.initMap = function () {
     markerOptions: { clickable: false }
   });
 initAutocomplete();
-
-// Automatically fetch current location
-setTimeout(() => {
-    getCurrentLocationAutomatically();
-}, 1000);
 
 };
 
@@ -1232,51 +1227,6 @@ function setupCurrentLocationListener() {
 }
 
 function initGeolocationFeature() { setupCurrentLocationListener(); }
-async function getCurrentLocationAutomatically() {
-    if (isLocating) return;
-    if (!isGoogleMapsReady()) return;
-
-    isLocating = true;
-
-    try {
-        const coords = await getCurrentLocation();
-
-        const geocoder = new google.maps.Geocoder();
-
-        geocoder.geocode(
-            {
-                location: {
-                    lat: coords.lat,
-                    lng: coords.lng
-                }
-            },
-            function(results, status) {
-
-                if (status === "OK" && results[0]) {
-
-                    const pickupInput = document.getElementById("pickup");
-
-                    pickupInput.value = results[0].formatted_address;
-
-                    pickupPlace = {
-                        formatted_address: results[0].formatted_address,
-                        geometry: results[0].geometry
-                    };
-
-                    calculateQuote(true);
-
-                    showToast("📍 Current location detected");
-
-                }
-
-            }
-        );
-
-    } catch (e) {
-    }
-
-    isLocating = false;
-}
 
 /* ============================================
 INTERCITY BADGE (UI only — detection done by v2 engine)
@@ -1614,7 +1564,7 @@ Always derived from v2 engine result.
 function _activeAdvancePercent() {
   const srv = Number(window._serverPaymentConfig?.advancePercent);
   if (Number.isFinite(srv) && srv >= 1 && srv <= 100) return srv;
-  return window.PackZenPricing?.config?.payment?.advancePercent ?? 15;
+  return window.PackZenPricing?.config?.payment?.advancePercent ?? 10;
 }
 function _activeFullDiscount() {
   const srv = Number(window._serverPaymentConfig?.fullPaymentDiscount);
@@ -1700,6 +1650,63 @@ function _getDiscountedTotal() {
 }
 
 /* ============================================
+ON-DEMAND EXTERNAL LIBRARIES (Razorpay + jsPDF)
+============================================ */
+let _razorpayLoadPromise = null;
+function _ensureRazorpayLoaded() {
+  if (typeof window.Razorpay === "function") return Promise.resolve();
+  if (_razorpayLoadPromise) return _razorpayLoadPromise;
+  _razorpayLoadPromise = new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[src*="checkout.razorpay.com/v1/checkout.js"]');
+    if (existing) {
+      existing.addEventListener("load", () => resolve(), { once: true });
+      existing.addEventListener("error", () => {
+        _razorpayLoadPromise = null;
+        reject(new Error("Could not load payment library."));
+      }, { once: true });
+      return;
+    }
+    const s = document.createElement("script");
+    s.src = "https://checkout.razorpay.com/v1/checkout.js";
+    s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => {
+      _razorpayLoadPromise = null;
+      reject(new Error("Could not load payment library."));
+    };
+    document.head.appendChild(s);
+  });
+  return _razorpayLoadPromise;
+}
+
+let _jspdfLoadPromise = null;
+function _ensureJsPdfLoaded() {
+  if (typeof window.jspdf !== "undefined") return Promise.resolve();
+  if (_jspdfLoadPromise) return _jspdfLoadPromise;
+  _jspdfLoadPromise = new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[src*="jspdf"]');
+    if (existing) {
+      existing.addEventListener("load", () => resolve(), { once: true });
+      existing.addEventListener("error", () => {
+        _jspdfLoadPromise = null;
+        reject(new Error("Could not load PDF library."));
+      }, { once: true });
+      return;
+    }
+    const s = document.createElement("script");
+    s.src = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js";
+    s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => {
+      _jspdfLoadPromise = null;
+      reject(new Error("Could not load PDF library."));
+    };
+    document.head.appendChild(s);
+  });
+  return _jspdfLoadPromise;
+}
+
+/* ============================================
 PAYMENT (RAZORPAY)
 ============================================ */
 function startRazorpayPayment() { startPayment(); }
@@ -1773,6 +1780,12 @@ async function startPayment() {
 
   // Phase 1 (I-07): both payment calls carry a fresh Firebase ID token. The
   // server re-prices the move; no total, amount, email or uid is sent.
+  const attemptSig = JSON.stringify({
+    paymentType: selectedPayment, pickup: pickupField, drop: dropField, date: shiftDate, q: window._lastQuoteRawInput
+  });
+  if (!window._movePayAttempt || window._movePayAttempt.sig !== attemptSig) {
+    window._movePayAttempt = { sig: attemptSig, requestId: _newPaymentRequestId() };
+  }
   let order;
   try {
     const { status, data } = await _authedPaymentPost("/createRazorpayOrder", {
@@ -1781,7 +1794,7 @@ async function startPayment() {
       customerName: name, phone: phone, moveType: selectedMoveType,
       pickup: pickupField, drop: dropField, date: shiftDate,
       details: _collectMoveDetails(), // descriptive only (time slot, notes, add-on requests) — never priced from here
-      requestId: _newPaymentRequestId()
+      requestId: window._movePayAttempt.requestId
     });
     if (status !== 200 || !data.success || !data.orderId) {
       if (status === 401) { showToast("👋 Please sign in again to pay."); openAuthModal("login"); }
@@ -1804,6 +1817,7 @@ async function startPayment() {
   };
 
   try {
+    await _ensureRazorpayLoaded();
     const rzp = new Razorpay({
       key: effectiveRazorpayKey, amount: order.amount, currency: order.currency, order_id: order.orderId,
       name: "PackZen Packers & Movers", description: selectedPayment === "full" ? "Full Payment" : "Advance Payment",
@@ -1913,9 +1927,13 @@ async function _authedPaymentPost(path, body) {
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), PAYMENT_REQUEST_TIMEOUT_MS) : null;
     try {
+      let headers = { "Content-Type": "application/json", "Authorization": "Bearer " + token };
+      if (window.PackZenEnv && typeof window.PackZenEnv.attachAppCheckHeader === "function") {
+        headers = await window.PackZenEnv.attachAppCheckHeader(headers);
+      }
       return await fetch(apiBase + path, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
+        headers,
         body: JSON.stringify(body),
         signal: ctrl ? ctrl.signal : undefined
       });
@@ -3518,7 +3536,17 @@ async function loginUser() {
         return;
       }
       if (window.PackZenCustomerAuth) {
-        await window.PackZenCustomerAuth.syncCustomerProfile({ forceRefresh: true }).catch(() => {});
+        try {
+          await window.PackZenCustomerAuth.syncCustomerProfile({ forceRefresh: true });
+        } catch (syncErr) {
+          const code = String((syncErr && syncErr.code) || "");
+          if (code.includes("permission-denied") || code.includes("failed-precondition")) {
+            await auth.signOut().catch(() => {});
+            showError("loginError", (syncErr && syncErr.message) || "This account cannot sign in here. Please use your dedicated PackZen portal.");
+            return;
+          }
+          console.warn("[loginUser] syncCustomerProfile non-fatal error:", code || (syncErr && syncErr.message));
+        }
       } else {
         await db.collection("users").doc(cred.user.uid).update({ lastLoginAt: firebase.firestore.FieldValue.serverTimestamp() }).catch(()=>{});
       }
@@ -4252,12 +4280,21 @@ function attachBookingButtonListeners() {
 let _balancePayBusy = false;
 async function payBalanceOnline(bookingId, btn) {
   if (_balancePayBusy) return;
-  if (typeof window.Razorpay !== "function") { showToast("⚠️ Payment couldn't load. Please refresh and try again."); if (window.pzFallback) window.pzFallback("payment", "razorpay_not_loaded"); return; }
   _balancePayBusy = true; if (btn) btn.disabled = true;
   const fns = firebase.app().functions("asia-south1");
   const done = () => { _balancePayBusy = false; if (btn) btn.disabled = false; };
   try {
-    const r = await fns.httpsCallable("createBalanceOrder")({ bookingId });
+    await _ensureRazorpayLoaded();
+    if (typeof window.Razorpay !== "function") throw new Error("razorpay_not_loaded");
+  } catch (_) {
+    showToast("⚠️ Payment couldn't load. Please refresh and try again.");
+    if (window.pzFallback) window.pzFallback("payment", "razorpay_not_loaded");
+    done();
+    return;
+  }
+  try {
+    const balReqId = _newPaymentRequestId();
+    const r = await fns.httpsCallable("createBalanceOrder")({ bookingId, requestId: balReqId });
     const o = r.data || {};
     const rzp = new window.Razorpay({
       key: o.keyId, order_id: o.orderId, amount: o.amount, currency: o.currency || "INR",
@@ -4265,11 +4302,24 @@ async function payBalanceOnline(bookingId, btn) {
       prefill: { email: (currentUser && currentUser.email) || "" },
       theme: { color: "#16a34a" },
       handler: async (resp) => {
-        try {
-          await fns.httpsCallable("verifyBalancePayment")({ orderId: resp.razorpay_order_id, paymentId: resp.razorpay_payment_id, signature: resp.razorpay_signature });
+        const verifyPayload = { orderId: resp.razorpay_order_id, paymentId: resp.razorpay_payment_id, signature: resp.razorpay_signature };
+        const delays = [0, 1500, 3000];
+        let verified = false;
+        for (let i = 0; i < delays.length; i++) {
+          if (delays[i] > 0) await new Promise((res) => setTimeout(res, delays[i]));
+          try {
+            await fns.httpsCallable("verifyBalancePayment")(verifyPayload);
+            verified = true;
+            break;
+          } catch (e) {
+            const code = String((e && e.code) || "");
+            if (code === "permission-denied" || code === "invalid-argument" || code === "not-found") break;
+          }
+        }
+        if (verified) {
           showToast("✅ Balance paid. Thank you!");
-        } catch (e) {
-          showToast("⏳ Payment received — confirming. Your booking will update shortly.");
+        } else {
+          showToast("⏳ Payment received (" + (resp.razorpay_payment_id || "pending") + ") — confirming. Your booking will update shortly.");
         }
         done(); if (typeof loadUserBookings === "function") loadUserBookings();
       },
@@ -4869,8 +4919,15 @@ async function emailInvoice(docId) {
 }
 
 async function downloadInvoice(docId) {
-  if (typeof window.jspdf === "undefined") { showToast("⚠️ PDF library loading..."); return; }
   if (!window._firebase) { showToast("⚠️ Firebase not initialized."); return; }
+  if (typeof window.jspdf === "undefined") {
+    showToast("⏳ Loading PDF invoice generator...");
+    try { await _ensureJsPdfLoaded(); } catch (_) {
+      showToast("⚠️ Could not load PDF generator. Please try again.");
+      return;
+    }
+  }
+  if (typeof window.jspdf === "undefined") { showToast("⚠️ PDF library loading..."); return; }
 
   let targetId = docId || currentBookingId;
   if (!targetId) { showToast("⚠️ No booking found."); return; }
@@ -4992,18 +5049,27 @@ async function downloadInvoice(docId) {
     else if (b.total) addCharge("Move Charge", b.originalTotal || b.total);
 
     addCharge("Distance Charge", bd.distanceCharge);
+    addCharge("Labour & Helpers", bd.labourCharge);
     addCharge("Floor & Handling Charge", bd.floorCharge);
     addCharge("Packing Service", bd.packingCharge);
+    addCharge("Specialized Trade Services", bd.specializedTradeCharges);
+    addCharge("Waiting Charge", bd.waitingCharge);
+    addCharge("Long Carry Charge", bd.longCarryCharge);
+    addCharge("Storage Charge", bd.storageCharge);
     addCharge("Furniture & Assembly", bd.furnitureCharge);
     addCharge("Carton Boxes", bd.cartonCharge);
+    addCharge("Pass-Through Expenses", bd.passThroughExpenses);
 
     if (bd.surcharges && bd.surcharges.length > 0) {
        bd.surcharges.forEach(s => addCharge(`Surcharge (${s.label})`, s.amount));
     }
 
-    if (b.promoDiscount > 0 || bd.discount > 0) {
+    const discAmt = Number(b.promoDiscount || bd.discount || 0);
+    if (discAmt > 0) {
       doc.setTextColor(22, 163, 74); // Green
-      addCharge("Discount", -(b.promoDiscount || bd.discount));
+      doc.text("Discount", 16, yPos);
+      doc.text(`- Rs. ${fmt(discAmt)}`, 160, yPos);
+      yPos += 6;
       doc.setTextColor(0, 0, 0);
     }
 

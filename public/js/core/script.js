@@ -865,11 +865,6 @@ window.initMap = function () {
   });
 initAutocomplete();
 
-// Automatically fetch current location
-setTimeout(() => {
-    getCurrentLocationAutomatically();
-}, 1000);
-
 console.log("✅ Map initialized");
 };
 
@@ -1178,52 +1173,6 @@ function setupCurrentLocationListener() {
 }
 
 function initGeolocationFeature() { setupCurrentLocationListener(); }
-async function getCurrentLocationAutomatically() {
-    if (isLocating) return;
-    if (!isGoogleMapsReady()) return;
-
-    isLocating = true;
-
-    try {
-        const coords = await getCurrentLocation();
-
-        const geocoder = new google.maps.Geocoder();
-
-        geocoder.geocode(
-            {
-                location: {
-                    lat: coords.lat,
-                    lng: coords.lng
-                }
-            },
-            function(results, status) {
-
-                if (status === "OK" && results[0]) {
-
-                    const pickupInput = document.getElementById("pickup");
-
-                    pickupInput.value = results[0].formatted_address;
-
-                    pickupPlace = {
-                        formatted_address: results[0].formatted_address,
-                        geometry: results[0].geometry
-                    };
-
-                    calculateQuote(true);
-
-                    showToast("📍 Current location detected");
-
-                }
-
-            }
-        );
-
-    } catch (e) {
-        console.log("Location permission denied.");
-    }
-
-    isLocating = false;
-}
 
 /* ============================================
 INTERCITY BADGE (UI only — detection done by v2 engine)
@@ -1547,7 +1496,7 @@ Always derived from v2 engine result.
 function _activeAdvancePercent() {
   const srv = Number(window._serverPaymentConfig?.advancePercent);
   if (Number.isFinite(srv) && srv >= 1 && srv <= 100) return srv;
-  return window.PackZenPricing?.config?.payment?.advancePercent ?? 15;
+  return window.PackZenPricing?.config?.payment?.advancePercent ?? 10;
 }
 function _activeFullDiscount() {
   const srv = Number(window._serverPaymentConfig?.fullPaymentDiscount);

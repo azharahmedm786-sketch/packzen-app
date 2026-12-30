@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://maps.googleapis.com https://www.googletagmanager.com https://www.google-analytics.com https://www.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://checkout.razorpay.com https://packzen-config.azharahmedm786.workers.dev https://www.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https: ; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.cloudfunctions.net https://firebasestorage.googleapis.com https://n8n-production-e685.up.railway.app https://packzen-config.azharahmedm786.workers.dev https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com https://apis.google.com https://accounts.google.com https://analytics.google.com; frame-src https://checkout.razorpay.com https://www.google.com https://www.recaptcha.net;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://maps.googleapis.com https://www.googletagmanager.com https://www.google-analytics.com https://www.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://checkout.razorpay.com https://packzen-config.azharahmedm786.workers.dev https://www.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https: ; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.cloudfunctions.net https://firebasestorage.googleapis.com https://n8n-production-e685.up.railway.app https://packzen-config.azharahmedm786.workers.dev https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com https://apis.google.com https://accounts.google.com https://analytics.google.com https://stats.g.doubleclick.net; frame-src https://checkout.razorpay.com https://www.google.com https://www.recaptcha.net;">
   <meta name="referrer" content="strict-origin-when-cross-origin">
 
   <title>Packing and Unpacking Services in Bangalore | From ₹1,200 | PackZen</title>
@@ -172,12 +172,12 @@
   <link rel="stylesheet" href="theme-purple.css">
   <link rel="stylesheet" href="services.css">
 
-  <script src="https://cdn.jsdelivr.net/npm/lucide@1.52.0/dist/umd/lucide.js" integrity="sha384-T6tTFChJBlmkxgMux1AgYV/mFGa/YZBBqpGIIaIfLMX2qvKRZVRZN148LkpWUjFN" crossorigin="anonymous"></script>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=Geist:wght@400..700&display=swap">
   <link rel="stylesheet" href="pz-premium.css?v=21">
   <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "Packing and Unpacking Services in Bangalore | PackZen", "url": "https://packzenblr.in/packing-unpacking-services-bangalore.html", "dateModified": "2026-10-30", "isPartOf": {"@type": "WebSite", "name": "PackZen", "url": "https://packzenblr.in/"}, "about": {"@type": "MovingCompany", "name": "PackZen Packers & Movers", "url": "https://packzenblr.in/", "telephone": "+91-9945095453"}, "speakable": {"@type": "SpeakableSpecification", "cssSelector": [".pz-quick-answer", ".pz-facts"]}}</script>
   <script src="/env-config.js?v=2"></script>
+  <link rel="preload" as="image" href="images/service-truck.jpg" fetchpriority="high">
 </head>
 
 <body class="app-body">
@@ -187,7 +187,7 @@
   <div class="app-bar-inner">
     <div class="app-bar-left">
       <a href="index.html" class="app-logo" aria-label="PackZen Home">
-        <img src="assets/logo/packzen-logo.png" width="36" height="36" alt="PackZen" fetchpriority="high">
+        <img src="assets/logo/packzen-logo.png" width="36" height="36" alt="PackZen">
         <span class="app-logo-text dark-text">PackZen</span>
       </a>
     </div>
@@ -222,7 +222,7 @@
   </div>
   <div class="hero-premium-aside">
     <div class="hero-aside-card">
-      <div class="hero-aside-media"><img src="images/service-truck.jpg" alt="PackZen professional packing and moving service in Bangalore" loading="eager"></div>
+      <div class="hero-aside-media"><img src="images/service-truck.jpg" alt="PackZen professional packing and moving service in Bangalore" loading="eager" width="1200" height="800" fetchpriority="high"></div>
       <div class="hero-aside-body">
         <span class="hero-aside-tag">PackZen Logistics · Bangalore</span>
         <h2 class="hero-aside-title">Transparent Fixed-Price Relocation</h2>
@@ -296,11 +296,10 @@
       <div style="display:grid;grid-template-columns:1fr auto;gap:4px 16px;font-size:.86rem;color:#cbd5e1;border-top:1px solid rgba(255,255,255,.12);padding-top:8px;">
         <span>Package Base Price</span><strong id="pw_baseVal" style="color:#fff">₹1,800</strong>
         <span>Carton Charges (1.5 × 2 ft @ <span data-pz-price="cartonBox.pricePerBox" data-pz-suffix="/box">₹60/box</span>)</span><strong id="pw_cartonVal" style="color:#fff">₹0</strong>
-        <span>Taxable Subtotal (GST-exclusive)</span><strong id="pw_subtotalVal" style="color:#fff">₹1,800</strong>
-        <span>Applicable GST (<span id="pw_gstLabel">Admin setting</span>)</span><strong id="pw_gstVal" style="color:#fff">₹0</strong>
+        <span>Subtotal</span><strong id="pw_subtotalVal" style="color:#fff">₹1,800</strong>
       </div>
-      <div id="pw_summaryBreakdown" style="font-size:.82rem;color:#94a3b8;margin-top:8px;">✓ No 30 kg weight limit · Package base + (carton qty × ₹60) + applicable GST</div>
-      <div id="pw_gstLine" data-pz-gst-status style="font-size:.76rem;color:#94a3b8;margin-top:3px;">GST status: Confirmed GST-exclusive base rate (tax applied per Admin GST setting)</div>
+      <div id="pw_summaryBreakdown" style="font-size:.82rem;color:#94a3b8;margin-top:8px;">✓ No 30 kg weight limit · Package base + (carton qty × ₹60)</div>
+      <div id="pw_gstLine" data-pz-gst-status style="font-size:.76rem;color:#94a3b8;margin-top:3px;">PackZen is not currently GST-registered. No GST is charged.</div>
     </div>
     <div style="text-align:right;">
       <div style="font-size:.76rem;color:#94a3b8;text-transform:uppercase;letter-spacing:.04em;">Final Payable Amount</div>
@@ -507,7 +506,7 @@
     <div class="app-footer-col">
       <div class="app-footer-col-title">Contact</div>
       <div class="app-footer-contact">
-        <a href="https://wa.me/919945095453" target="_blank"><i data-lucide="message-circle"></i> WhatsApp: +91 9945095453</a>
+        <a href="https://wa.me/919945095453" target="_blank" rel="noopener noreferrer"><i data-lucide="message-circle"></i> WhatsApp: +91 9945095453</a>
         <a href="tel:9945095453"><i data-lucide="phone"></i> Phone: +91 9945095453</a>
         <a href="mailto:support@packzenblr.in">&#9993;&#65039; Email: support@packzenblr.in</a>
         <span style="color: #ffffff; font-size: 0.85rem; margin-top: 4px;">&#128337; Mon - Sun: 8:00 AM - 9:00 PM</span>
@@ -528,7 +527,7 @@
   <a href="index.html#quote" class="svc-cta-quote"><i data-lucide="zap"></i> Get Instant Quote</a>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/lucide@1.52.0/dist/umd/lucide.js" integrity="sha384-T6tTFChJBlmkxgMux1AgYV/mFGa/YZBBqpGIIaIfLMX2qvKRZVRZN148LkpWUjFN" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/lucide@1.52.0/dist/umd/lucide.js" integrity="sha384-T6tTFChJBlmkxgMux1AgYV/mFGa/YZBBqpGIIaIfLMX2qvKRZVRZN148LkpWUjFN" crossorigin="anonymous" defer></script>
 <script>
   if (window.lucide) lucide.createIcons();
   function toggleFaq(btn) {
@@ -585,8 +584,8 @@
       if (baseEl) baseEl.textContent = "Manual quote";
       if (cartonEl) cartonEl.textContent = res.cartonQty + " × " + fmt(res.cartonUnitPrice) + " (" + fmt(res.cartonTotal) + ")";
       if (subEl) subEl.textContent = "Quoted after review";
-      if (gstLblEl) gstLblEl.textContent = res.gstEnabled && res.gstPercent > 0 ? (res.gstPercent + "%") : "GST-exclusive";
-      if (gstValEl) gstValEl.textContent = "Quoted";
+      if (gstLblEl) gstLblEl.textContent = "";
+      if (gstValEl) gstValEl.textContent = "";
       if (bdEl) bdEl.textContent = res.message + (res.cartonQty > 0 ? " (Plus " + res.cartonQty + " × 1.5×2 ft cartons @ " + fmt(res.cartonUnitPrice) + "/box)" : "");
       if (totalEl) totalEl.textContent = "Manual Quote";
       if (waEl) {
@@ -599,11 +598,11 @@
     if (baseEl) baseEl.textContent = fmt(res.packagePrice);
     if (cartonEl) cartonEl.textContent = fmt(res.cartonTotal) + " (" + res.cartonQty + " × " + fmt(res.cartonUnitPrice) + ")";
     if (subEl) subEl.textContent = fmt(res.subtotal);
-    if (gstLblEl) gstLblEl.textContent = res.gstEnabled && res.gstPercent > 0 ? (res.gstPercent + "%") : "0% / GST-exclusive";
-    if (gstValEl) gstValEl.textContent = res.gstEnabled && res.gstPercent > 0 ? fmt(res.taxAmount) : "₹0 (per Admin GST setting)";
+    if (gstLblEl) gstLblEl.textContent = res.gstEnabled && res.gstPercent > 0 ? (res.gstPercent + "%") : "";
+    if (gstValEl) gstValEl.textContent = res.gstEnabled && res.gstPercent > 0 ? fmt(res.taxAmount) : "";
     var gstText = res.gstEnabled && res.taxAmount > 0 ? (" + GST " + res.gstPercent + "% (" + fmt(res.taxAmount) + ")") : "";
     if (bdEl) bdEl.textContent = "Package " + fmt(res.packagePrice) + " + " + res.cartonQty + " carton(s) " + fmt(res.cartonTotal) + gstText + " · No 30 kg weight limit";
-    if (gstEl) gstEl.textContent = res.gstEnabled && res.gstPercent > 0 ? ("GST " + res.gstPercent + "% added on GST-exclusive subtotal " + fmt(res.subtotal)) : "GST status: Confirmed GST-exclusive base rate (tax applied per Admin GST setting)";
+    if (gstEl) gstEl.textContent = res.gstEnabled && res.gstPercent > 0 ? ("GST " + res.gstPercent + "% added on subtotal " + fmt(res.subtotal)) : "PackZen is not currently GST-registered. No GST is charged.";
     if (totalEl) totalEl.textContent = fmt(res.total);
     if (waEl) {
       waEl.textContent = "Book for " + fmt(res.total);

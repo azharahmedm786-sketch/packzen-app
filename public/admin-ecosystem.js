@@ -529,10 +529,10 @@
                   </div>
                   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                     <span class="eco-time-badge overdue">SLA Overdue: ${esc(l.nextActionDate || l.date)}</span>
-                    <a href="https://wa.me/91${esc(l.phone || "")}" target="_blank" class="eco-btn eco-btn-primary" style="padding:4px 10px;font-size:0.75rem;">
+                    <a href="https://wa.me/91${esc(l.phone || "")}" target="_blank" rel="noopener noreferrer" class="eco-btn eco-btn-primary" style="padding:4px 10px;font-size:0.75rem;">
                       💬 WhatsApp
                     </a>
-                    <button class="eco-btn eco-btn-secondary" style="padding:4px 10px;font-size:0.75rem;" onclick="pzEco.openCustomer360('${esc(l.phone || l.name)}')">
+                    <button class="eco-btn eco-btn-secondary" style="padding:4px 10px;font-size:0.75rem;" onclick="pzEco.openCustomer360('${esc(String(l.phone || l.name || "").replace(/\\/g, "\\\\").replace(/[\r\n]/g, " "))}')">
                       👥 360
                     </button>
                     <button class="eco-btn eco-btn-secondary" style="padding:4px 10px;font-size:0.75rem;" onclick="pzEco.openLeadModal('${l.id}')">
@@ -1239,7 +1239,7 @@
                   </td>
                   <td>
                     ${p.phone ? `
-                      <a href="https://wa.me/91${esc(p.phone)}" target="_blank" class="eco-btn eco-btn-primary" style="padding:4px 8px;font-size:0.75rem;">
+                      <a href="https://wa.me/91${esc(p.phone)}" target="_blank" rel="noopener noreferrer" class="eco-btn eco-btn-primary" style="padding:4px 8px;font-size:0.75rem;">
                         WhatsApp
                       </a>
                     ` : "—"}
@@ -1594,7 +1594,8 @@
         const totalAmt = Number(selOpt && selOpt.dataset && selOpt.dataset.amount) || (pkg.includes("7,999") ? dStarter : (pkg.includes("14,999") ? dBiz : dEcom));
         const contactPerson = contact.split("·")[0]?.trim() || contact;
         const phone = contact.split("·")[1]?.trim() || "";
-        const suggestedId = "PZD-2026-" + String(state.projects.length + 1).padStart(3, "0");
+        const yr = new Date().getFullYear();
+        const suggestedId = `PZD-${yr}-${Date.now().toString(36).slice(-4).toUpperCase()}${Math.floor(10 + Math.random() * 89)}`;
 
         try {
           const fn = getCallable("createDigitalProject");
@@ -1722,7 +1723,7 @@
           <label class="eco-form-label">Care Plan Status</label>
           <select id="pCare" class="eco-form-select">
             <option value="offered" ${p.carePlanStatus === "offered" ? "selected" : ""}>Offered</option>
-            <option value="active" ${p.carePlanStatus === "active" ? "selected" : ""}>Active (₹999/mo)</option>
+            <option value="active" ${p.carePlanStatus === "active" ? "selected" : ""}>Active (${rup(num(((_digCfg && _digCfg.carePlanMonthly) || 999)))}/mo)</option>
             <option value="declined" ${p.carePlanStatus === "declined" ? "selected" : ""}>Declined</option>
           </select>
         </div>

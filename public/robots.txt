@@ -32,6 +32,8 @@ Disallow: /partner-notifications.html
 Disallow: /partner-profile.html
 Disallow: /partner-settings.html
 Disallow: /partner-support.html
+Disallow: /partner-crew-app.html
+Disallow: /partner-earnings.html
 
 # Unused duplicate copies of the partner portal (reorganisation folder) — keep out of search
 Disallow: /pages/
@@ -74,6 +76,8 @@ Disallow: /partner-notifications.html
 Disallow: /partner-profile.html
 Disallow: /partner-settings.html
 Disallow: /partner-support.html
+Disallow: /partner-crew-app.html
+Disallow: /partner-earnings.html
 Disallow: /pages/
 Disallow: /registration-success.html
 Disallow: /delete-account.html

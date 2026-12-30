@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://maps.googleapis.com https://www.googletagmanager.com https://www.google-analytics.com https://www.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://checkout.razorpay.com https://packzen-config.azharahmedm786.workers.dev https://apis.google.com https://accounts.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https: ; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.cloudfunctions.net https://firebasestorage.googleapis.com https://n8n-production-e685.up.railway.app https://packzen-config.azharahmedm786.workers.dev https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com https://apis.google.com https://accounts.google.com https://www.google.com https://content-firebaseappcheck.googleapis.com https://www.google.com/recaptcha/ https://analytics.google.com; frame-src https://checkout.razorpay.com https://api.razorpay.com https://accounts.google.com https://packzen-e7539.firebaseapp.com https://www.google.com/recaptcha/ https://recaptcha.google.com/ https://www.google.com https://www.recaptcha.net;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://maps.googleapis.com https://www.googletagmanager.com https://www.google-analytics.com https://www.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://checkout.razorpay.com https://packzen-config.azharahmedm786.workers.dev https://apis.google.com https://accounts.google.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ https://cdn.razorpay.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com data:; img-src 'self' data: blob: https: ; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.cloudfunctions.net https://firebasestorage.googleapis.com https://n8n-production-e685.up.railway.app https://packzen-config.azharahmedm786.workers.dev https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com https://apis.google.com https://accounts.google.com https://www.google.com https://content-firebaseappcheck.googleapis.com https://www.google.com/recaptcha/ https://analytics.google.com https://stats.g.doubleclick.net; frame-src https://checkout.razorpay.com https://api.razorpay.com https://accounts.google.com https://packzen-e7539.firebaseapp.com https://www.google.com/recaptcha/ https://recaptcha.google.com/ https://www.google.com https://www.recaptcha.net;">
   <meta name="referrer" content="strict-origin-when-cross-origin">
 
   <title>PackZen Bangalore | Packers & Movers, AC, Fridge & Washing Machine Services</title>
@@ -127,9 +127,12 @@
   <link rel="stylesheet" href="catalog.css">
   <link rel="stylesheet" href="pz-ui.css?v=3">
 
-  <script src="https://cdn.jsdelivr.net/npm/lucide@1.52.0/dist/umd/lucide.js" integrity="sha384-T6tTFChJBlmkxgMux1AgYV/mFGa/YZBBqpGIIaIfLMX2qvKRZVRZN148LkpWUjFN" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lucide@1.52.0/dist/umd/lucide.js" integrity="sha384-T6tTFChJBlmkxgMux1AgYV/mFGa/YZBBqpGIIaIfLMX2qvKRZVRZN148LkpWUjFN" crossorigin="anonymous" defer></script>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=Geist:wght@400..700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=Geist:wght@400..700&display=swap" media="print" onload="this.media='all'">
+  <noscript>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=Geist:wght@400..700&display=swap">
+  </noscript>
   <link rel="stylesheet" href="pz-premium.css?v=21">
 </head>
 
@@ -154,7 +157,7 @@
   <div class="app-bar-inner">
     <div class="app-bar-left">
       <a href="index.html" class="app-logo" aria-label="PackZen Home">
-        <img src="assets/logo/packzen-logo.png" width="36" height="36" alt="PackZen" fetchpriority="high">
+        <img src="assets/logo/packzen-logo.png" width="36" height="36" alt="PackZen">
         <span class="app-logo-text dark-text">PackZen</span>
       </a>
     </div>
@@ -308,7 +311,7 @@
       <div class="section-label">Quick Actions</div>
       <div class="quick-actions-grid">
         <button class="qa-card" onclick="openBookingSheet()">
-          <div class="qa-img-wrap"><img src="images/quick-actions/book-your-move.png" alt="Book your move" loading="lazy"></div>
+          <div class="qa-img-wrap"><img src="images/quick-actions/book-your-move.png" alt="Book your move" loading="lazy" width="400" height="266"></div>
         </button>
         <button type="button" class="qa-card qa-card-bookings" onclick="openDashboard()" aria-label="My Bookings">
           <div class="qa-img-wrap qa-bookings-tile">
@@ -317,10 +320,10 @@
           </div>
         </button>
         <a href="tel:9945095453" class="qa-card">
-          <div class="qa-img-wrap"><img src="images/quick-actions/call-us.png" alt="Call Us" loading="lazy"></div>
+          <div class="qa-img-wrap"><img src="images/quick-actions/call-us.png" alt="Call Us" loading="lazy" width="400" height="266"></div>
         </a>
         <a href="https://wa.me/919945095453" class="qa-card" target="_blank" rel="noopener noreferrer">
-          <div class="qa-img-wrap"><img src="images/quick-actions/whatsapp.jpg" alt="WhatsApp" loading="lazy"></div>
+          <div class="qa-img-wrap"><img src="images/quick-actions/whatsapp.jpg" alt="WhatsApp" loading="lazy" width="400" height="400"></div>
         </a>
       </div>
     </div>
@@ -339,7 +342,7 @@
   <div class="services-scroll" id="services">
 
     <div class="service-app-card" onclick="selectMoveTypeFromHome('home')">
-      <div class="sac-img-wrap"><img src="images/services/home-shift.jpg" alt="Home Shift" loading="lazy"></div>
+      <div class="sac-img-wrap"><img src="images/services/home-shift.jpg" alt="Home Shift" loading="lazy" width="500" height="333"></div>
       <div class="sac-body">
         <div class="sac-title">Home Shift</div>
         <div class="sac-sub">Apartment · Villa · PG</div>
@@ -348,7 +351,7 @@
     </div>
 
     <div class="service-app-card" onclick="selectMoveTypeFromHome('office')">
-      <div class="sac-img-wrap"><img src="images/services/office-shift.jpg" alt="Office Shift" loading="lazy"></div>
+      <div class="sac-img-wrap"><img src="images/services/office-shift.jpg" alt="Office Shift" loading="lazy" width="500" height="333"></div>
       <div class="sac-body">
         <div class="sac-title">Office Shift</div>
         <div class="sac-sub">Minimal downtime</div>
@@ -356,7 +359,7 @@
     </div>
 
     <div class="service-app-card" onclick="selectMoveTypeFromHome('single')">
-      <div class="sac-img-wrap"><img src="images/services/single-item.jpg" alt="Single Item" loading="lazy"></div>
+      <div class="sac-img-wrap"><img src="images/services/single-item.jpg" alt="Single Item" loading="lazy" width="500" height="400"></div>
       <div class="sac-body">
         <div class="sac-title">Single Item</div>
         <div class="sac-sub">Sofa · Fridge · Bike</div>
@@ -383,7 +386,7 @@
           <div class="offer-sub">₹200 off your first move above ₹4,000 · code <b>FIRSTMOVE</b></div>
           <button class="offer-btn" onclick="openBookingSheet()">Book Now →</button>
         </div>
-        <div class="offer-right"><img src="images/offer/first-move-offer.jpg" alt="First Move Offer" loading="lazy"></div>
+        <div class="offer-right"><img src="images/offer/first-move-offer.jpg" alt="First Move Offer" loading="lazy" width="400" height="266"></div>
       </div>
     </div>
 <!-- ACTIVE BOOKING BANNER (keep #trackOrderBanner ID for compatibility) -->
@@ -566,7 +569,7 @@
         <div class="pz-lb-stage">
           <button type="button" class="pz-lb-nav" id="pzLbPrev" aria-label="Previous packing photograph">←</button>
           <div class="pz-lb-img-wrap">
-            <img id="pzLbImg" src="images/gallery/packzen-refrigerator-packing.png" width="1199" height="1312" alt="PackZen crew multi-layer bubble wrap and stretch film wrapping around a refrigerator for damage-free relocation">
+            <img id="pzLbImg" src="images/gallery/packzen-refrigerator-packing.png" width="1199" height="1312" alt="PackZen crew multi-layer bubble wrap and stretch film wrapping around a refrigerator for damage-free relocation" loading="lazy" decoding="async">
           </div>
           <button type="button" class="pz-lb-nav" id="pzLbNext" aria-label="Next packing photograph">→</button>
         </div>
@@ -590,37 +593,37 @@
       <div class="wcs-grid" id="why">
 
         <div class="wcs-card">
-          <div class="wcs-icon-circle"><img src="images/why/verified-professionals.png" alt="Verified Professionals" loading="lazy"></div>
+          <div class="wcs-icon-circle"><img src="images/why/verified-professionals.png" alt="Verified Professionals" loading="lazy" width="300" height="300"></div>
           <div class="wcs-title">Verified Professionals</div>
           <div class="wcs-desc">Trained, background checked & experienced moving experts</div>
         </div>
 
         <div class="wcs-card">
-          <div class="wcs-icon-circle"><img src="images/why/insured-safe.png" alt="Careful handling" loading="lazy"></div>
+          <div class="wcs-icon-circle"><img src="images/why/insured-safe.png" alt="Careful handling" loading="lazy" width="300" height="300"></div>
           <div class="wcs-title">Careful Handling</div>
           <div class="wcs-desc">Trained crews, quality packing and damage cover as per our policy</div>
         </div>
 
         <div class="wcs-card">
-          <div class="wcs-icon-circle"><img src="images/why/live-gps-tracking.png" alt="Live GPS Tracking" loading="lazy"></div>
+          <div class="wcs-icon-circle"><img src="images/why/live-gps-tracking.png" alt="Live GPS Tracking" loading="lazy" width="300" height="300"></div>
           <div class="wcs-title">Live GPS Tracking</div>
           <div class="wcs-desc">Track your move in real-time from pickup to delivery</div>
         </div>
 
         <div class="wcs-card">
-          <div class="wcs-icon-circle"><img src="images/why/transparent-pricing.png" alt="Transparent Pricing" loading="lazy"></div>
+          <div class="wcs-icon-circle"><img src="images/why/transparent-pricing.png" alt="Transparent Pricing" loading="lazy" width="300" height="300"></div>
           <div class="wcs-title">Transparent Pricing</div>
           <div class="wcs-desc">No hidden charges. What you see is what you pay</div>
         </div>
 
         <div class="wcs-card">
-          <div class="wcs-icon-circle"><img src="images/why/on-time-delivery.png" alt="On-time Delivery" loading="lazy"></div>
+          <div class="wcs-icon-circle"><img src="images/why/on-time-delivery.png" alt="On-time Delivery" loading="lazy" width="300" height="300"></div>
           <div class="wcs-title">On-time Delivery</div>
           <div class="wcs-desc">We value your time and ensure punctual delivery</div>
         </div>
 
         <div class="wcs-card">
-          <div class="wcs-icon-circle"><img src="images/why/support.png" alt="Support every day" loading="lazy"></div>
+          <div class="wcs-icon-circle"><img src="images/why/support.png" alt="Support every day" loading="lazy" width="300" height="300"></div>
           <div class="wcs-title">Support Every Day</div>
           <div class="wcs-desc">Call or WhatsApp us 8 AM – 9 PM, Monday to Sunday; the website assistant answers anytime</div>
         </div>
@@ -874,7 +877,7 @@
         <div class="app-footer-col">
           <div class="app-footer-col-title">Company</div>
           <div class="app-footer-links">
-            <a href="#hero">About</a>
+            <a href="#why">About</a>
             <a href="#services">Services</a>
             <a href="#our-work">Our Work</a>
             <a href="#pricing">Pricing</a>
@@ -897,7 +900,7 @@
         <div class="app-footer-col">
           <div class="app-footer-col-title">Contact</div>
           <div class="app-footer-contact">
-            <a href="https://wa.me/919945095453" target="_blank"><i data-lucide="message-circle"></i> WhatsApp: +91 9945095453</a>
+            <a href="https://wa.me/919945095453" target="_blank" rel="noopener noreferrer"><i data-lucide="message-circle"></i> WhatsApp: +91 9945095453</a>
             <a href="tel:9945095453"><i data-lucide="phone"></i> Phone: +91 9945095453</a>
             <a href="mailto:support@packzenblr.in" data-pz-support-email>✉️ Email: <span data-pz-support-email="text">support@packzenblr.in</span></a>
             <span style="color: #ffffff; font-size: 0.85rem; margin-top: 4px;">🕒 Mon - Sun: 8:00 AM - 9:00 PM</span>
@@ -997,12 +1000,12 @@
           <p class="step-hint">Tell us about your move so we can give the most accurate quote.</p>
           <div class="move-type-grid">
             <div class="move-type-card" onclick="selectMoveType(this,'home'); nextStep();">
-<div class="mt-icon"><img src="images/movetypes/home.jpg" alt="Home Move" loading="lazy"></div><div class="mt-label">Home Move</div><div class="mt-sub">Apartment · Villa · PG</div>            </div>
+<div class="mt-icon"><img src="images/movetypes/home.jpg" alt="Home Move" loading="lazy" width="500" height="333"></div><div class="mt-label">Home Move</div><div class="mt-sub">Apartment · Villa · PG</div>            </div>
             <div class="move-type-card" onclick="selectMoveType(this,'office'); nextStep();">
-<div class="mt-icon"><img src="images/movetypes/office.jpg" alt="Office / Commercial" loading="lazy"></div><div class="mt-label">Office / Commercial</div><div class="mt-sub">Office · Shop · Warehouse</div>
+<div class="mt-icon"><img src="images/movetypes/office.jpg" alt="Office / Commercial" loading="lazy" width="500" height="333"></div><div class="mt-label">Office / Commercial</div><div class="mt-sub">Office · Shop · Warehouse</div>
           </div>
             <div class="move-type-card" onclick="selectMoveType(this,'single'); nextStep();">
-<div class="mt-icon"><img src="images/movetypes/single-item.jpg" alt="Single Item" loading="lazy"></div><div class="mt-label">Single Item</div><div class="mt-sub">Sofa · Fridge · Bike</div>
+<div class="mt-icon"><img src="images/movetypes/single-item.jpg" alt="Single Item" loading="lazy" width="500" height="333"></div><div class="mt-label">Single Item</div><div class="mt-sub">Sofa · Fridge · Bike</div>
             </div>
           </div>
           <div class="quote-trust-box">
@@ -1127,7 +1130,7 @@
             <div class="vehicle-cards" id="vehicleCards">
               <div class="vehicle-card" data-vehicle="tata_ace" onclick="selectCard(this,'vehicle','tata_ace')">
                 <span class="vc-badge">Most Popular</span>
-                <div class="vc-icon"><img src="images/vehicles/tata-ace.png" alt="Tata Ace" loading="lazy"></div>
+                <div class="vc-icon"><img src="images/vehicles/tata-ace.png" alt="Tata Ace" loading="lazy" width="350" height="350"></div>
                 <div class="vc-info">
                   <div class="vc-name">Tata Ace</div>
                   <div class="vc-sub">1 RK / Small Items · Up to 600 kg</div>
@@ -1135,7 +1138,7 @@
                 </div>
               </div>
               <div class="vehicle-card" data-vehicle="truck_14ft" onclick="selectCard(this,'vehicle','truck_14ft')">
-                <div class="vc-icon"><img src="images/vehicles/truck-14ft.png" alt="14 ft Truck" loading="lazy"></div>
+                <div class="vc-icon"><img src="images/vehicles/truck-14ft.png" alt="14 ft Truck" loading="lazy" width="350" height="350"></div>
                 <div class="vc-info">
                   <div class="vc-name">14 ft Truck</div>
                   <div class="vc-sub">1–2 BHK · Up to 1.5 Ton</div>
@@ -1143,7 +1146,7 @@
                 </div>
               </div>
               <div class="vehicle-card" data-vehicle="truck_17ft" onclick="selectCard(this,'vehicle','truck_17ft')">
-                <div class="vc-icon"><img src="images/vehicles/truck-17ft.png" alt="17 ft Truck" loading="lazy"></div>
+                <div class="vc-icon"><img src="images/vehicles/truck-17ft.png" alt="17 ft Truck" loading="lazy" width="350" height="350"></div>
                 <div class="vc-info">
                   <div class="vc-name">17 ft Truck</div>
                   <div class="vc-sub">2–3 BHK · Up to 2.5 Ton</div>
@@ -1151,7 +1154,7 @@
                 </div>
               </div>
               <div class="vehicle-card" data-vehicle="truck_22ft" onclick="selectCard(this,'vehicle','truck_22ft')">
-                <div class="vc-icon"><img src="images/vehicles/truck-22ft.png" alt="22 ft Truck" loading="lazy"></div>
+                <div class="vc-icon"><img src="images/vehicles/truck-22ft.png" alt="22 ft Truck" loading="lazy" width="350" height="350"></div>
                 <div class="vc-info">
                   <div class="vc-name">22 ft Truck</div>
                   <div class="vc-sub">3–4 BHK / Office · Up to 4 Ton</div>
@@ -1301,7 +1304,7 @@
             </div>
             <div class="advance-info">
               <i data-lucide="lightbulb"></i> Advance: <strong><span id="advanceAmount">₹0</span></strong>
-              <span class="advance-note" id="advanceNoteText">· 15% now, rest on moving day</span>
+              <span class="advance-note" id="advanceNoteText">· 10% now, rest on moving day</span>
             </div>
           </div>
 
@@ -1331,7 +1334,7 @@
           <div class="payment-opts">
             <div class="payment-opt" id="optAdvance" onclick="selectPayment('advance')">
               <div class="po-icon"><i data-lucide="indian-rupee"></i></div><div class="po-label">Advance</div>
-              <div class="po-amount" id="optAdvanceAmt">₹0</div><div class="po-note" id="optAdvanceNote">15% now · rest on day</div>
+              <div class="po-amount" id="optAdvanceAmt">₹0</div><div class="po-note" id="optAdvanceNote">10% now · rest on day</div>
             </div>
             <div class="payment-opt" id="optFull" onclick="selectPayment('full')">
               <div class="po-icon"><i data-lucide="check-circle"></i></div><div class="po-label">Pay Full</div>
@@ -1416,7 +1419,7 @@
         <div class="qsum-line" id="qsumPackingRow" style="display:none;"><span>Packers &amp; Helpers</span><span class="qsum-line-value" id="qsumPackingCharge">₹0</span></div>
         <div id="qsumPackingBreakdown" style="display:none;font-size:.78rem;color:#64748b;padding:4px 0 6px 10px;border-left:2px solid #cbd5e1;margin:2px 0 6px;">
           <div>Package base: <strong id="qsumPkgBase">₹0</strong> · Cartons: <strong id="qsumPkgCartons">₹0</strong></div>
-          <div>Taxable subtotal: <strong id="qsumPkgSubtotal">₹0</strong> · Applicable GST: <strong id="qsumPkgGst">₹0</strong></div>
+          <div>Subtotal: <strong id="qsumPkgSubtotal">₹0</strong><span id="qsumPkgGst" style="display:none;">₹0</span></div>
         </div>
         <div class="qsum-line" id="qsumOtherRow" style="display:none;"><span>Other Charges</span><span class="qsum-line-value" id="qsumOtherCharge">₹0</span></div>
         <div class="qsum-line discount" id="qsumDiscountRow" style="display:none;"><span>Discount</span><span class="qsum-line-value" id="qsumDiscountAmt" style="color:inherit;">- ₹0</span></div>
@@ -1429,7 +1432,7 @@
         <span class="qsum-total-value" id="qsumGrandTotal">₹0</span>
       </div>
       <div class="qsum-advance-row">
-        <span id="qsumAdvanceLabel">Advance (15%)</span>
+        <span id="qsumAdvanceLabel">Advance (10%)</span>
         <span id="qsumAdvance">₹0</span>
       </div>
 
@@ -1812,7 +1815,7 @@
     </div>
     <div class="chat-input-row">
       <input type="text" class="chat-text-input" id="chatInput" placeholder="Type a message..." onkeydown="if(event.key==='Enter')sendChatMessage()">
-      <button class="btn-send" onclick="sendChatMessage()">
+      <button type="button" class="btn-send" onclick="sendChatMessage()" aria-label="Send message">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
       </button>
     </div>
@@ -1972,23 +1975,20 @@
 <!-- ═══════════════════════════════════════════
      SCRIPTS (order preserved from original)
 ═══════════════════════════════════════════ -->
-<script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-check-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-functions-compat.js"></script>
-<script src="env-config.js?v=2"></script>
-  <script src="firebase-config.js"></script>
-  <script src="pz-storage.js?v=1"></script>
-  <script src="pz-customer-auth.js?v=1"></script>
-<script src="https://packzen-config.azharahmedm786.workers.dev"></script>
-<script src="https://cdn.jsdelivr.net/npm/emailjs-com@3.2.0/dist/email.min.js" integrity="sha384-91xU8aqqhiXDWyGdT9UafmQiFFtK+Utp9IXVnNe5jYTL+8mM2WowIPQT3GWFJUdY" crossorigin="anonymous"></script>
-<script>if (window.emailjs) emailjs.init("y2TDPrqIRH-YMJ29_");</script>
-<script src="https://checkout.razorpay.com/v1/checkout.js" defer></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
-<script src="catalog-public.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js" defer></script>
+  <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-check-compat.js" defer></script>
+<script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js" defer></script>
+<script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore-compat.js" defer></script>
+  <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-functions-compat.js" defer></script>
+<script src="env-config.js?v=3" defer></script>
+  <script src="firebase-config.js" defer></script>
+  <script src="pz-storage.js?v=1" defer></script>
+  <script src="pz-customer-auth.js?v=2" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/emailjs-com@3.2.0/dist/email.min.js" integrity="sha384-91xU8aqqhiXDWyGdT9UafmQiFFtK+Utp9IXVnNe5jYTL+8mM2WowIPQT3GWFJUdY" crossorigin="anonymous" defer></script>
+<script>document.addEventListener("DOMContentLoaded", function () { if (window.emailjs) emailjs.init("y2TDPrqIRH-YMJ29_"); });</script>
+<script src="catalog-public.js" defer></script>
 <script>
-(function () {
+document.addEventListener("DOMContentLoaded", function () {
   if (!window.PackZenCatalog) return;
   var C = window.PackZenCatalog, esc = C.esc;
   C.load().then(function (cat) {
@@ -2005,13 +2005,13 @@
     }).join("");
     document.getElementById("catalogHome").style.display = "";
   }).catch(function (e) { console.warn("[catalog] homepage section skipped:", e && e.message); });
-})();
+});
 </script>
-<script src="pricing-engine-v2.js?v=5.2.0"></script>
-  <script src="payment-state.js?v=1"></script>
-  <script src="booking-format.js?v=1"></script>
-  <script src="marketplace.js?v=9"></script>
-  <script src="script.js?v=26"></script>
+<script src="pricing-engine-v2.js?v=5.2.0" defer></script>
+  <script src="payment-state.js?v=1" defer></script>
+  <script src="booking-format.js?v=1" defer></script>
+  <script src="marketplace.js?v=9" defer></script>
+  <script src="script.js?v=28" defer></script>
   <script src="pz-a11y.js?v=1" defer></script>
 
 
@@ -2133,7 +2133,7 @@ function loadGoogleMaps() {
 window.addEventListener('load', loadGoogleMaps);
 </script>
 
-<!-- Service worker registration removed: /sw.js does not exist in the deployed site (404 on every visit). -->
+<!-- Service worker (/sw.js) is registered by pz-stability.js for offline navigation fallback (/Offline.html). -->
 
 <!-- Offline banner — additive, does not touch existing booking/payment logic.
      handleBookingAction() in script.js independently blocks the actual
@@ -2153,7 +2153,7 @@ window.addEventListener('load', loadGoogleMaps);
   syncOnlineState();
 })();
 </script>
-<link rel="stylesheet" href="pzchatbot.css">
+<link rel="stylesheet" href="pzchatbot.css?v=7">
 <script src="pzchatbot.js?v=12" defer></script>
 
 
@@ -2184,7 +2184,6 @@ window.addEventListener('load', loadGoogleMaps);
   });
 </script>
 
-  <script src="icon-init.js"></script>
 <script src="our-work-gallery.js?v=1" defer></script>
 <script src="/pz-pricing-sync.js?v=1" defer></script>
 <script src="/pz-stability.js?v=3" defer></script>

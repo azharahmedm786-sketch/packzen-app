@@ -293,6 +293,7 @@
     <div class="info-row"><span class="info-icon"><i data-lucide="map-pin"></i></span><div class="info-text"><span class="lbl">Pickup</span><span id="bkPickup">—</span></div></div>
     <div class="info-row"><span class="info-icon">🏁</span><div class="info-text"><span class="lbl">Drop</span><span id="bkDrop">—</span></div></div>
     <div class="info-row"><span class="info-icon"><i data-lucide="calendar"></i></span><div class="info-text"><span class="lbl">Date</span><span id="bkDate">—</span></div></div>
+    <div class="info-row" id="bkServiceRow" style="display:none"><span class="info-icon"><i data-lucide="wrench"></i></span><div class="info-text"><span class="lbl">Service Details</span><span id="bkServiceDetails">—</span></div></div>
     <div class="divider"></div>
     <div class="booking-amount">
       <div><div class="ba-lbl">Total Amount</div><div class="ba-val" id="bkAmount">₹0</div></div>
@@ -879,7 +880,23 @@ function showBookingUI(b) {
   if(callBtn) callBtn.href = "tel:" + (b.phone || "");
   document.getElementById("bkPickup").textContent  = b.pickup || "—";
   document.getElementById("bkDrop").textContent    = b.drop   || "—";
-  document.getElementById("bkDate").textContent    = b.date   || "—";
+  document.getElementById("bkDate").textContent    = (b.date || "—") + (b.shiftTimeLabel ? " · " + b.shiftTimeLabel : "");
+  const svcRow = document.getElementById("bkServiceRow");
+  const svcDetailsEl = document.getElementById("bkServiceDetails");
+  if (svcRow && svcDetailsEl) {
+    const parts = [];
+    if (Array.isArray(b.items) && b.items.length) {
+      parts.push(b.items.map(it => ((it && it.name) || "Item") + ((it && it.qty > 1) ? " ×" + it.qty : "")).join(", "));
+    }
+    if (b.applianceType) parts.push("Appliance: " + b.applianceType + (b.applianceModel ? " (" + b.applianceModel + ")" : ""));
+    if (b.issueSummary) parts.push("Issue: " + b.issueSummary);
+    if (b.bookingType === "service" || parts.length) {
+      svcDetailsEl.textContent = parts.length ? parts.join(" · ") : "Home Service Visit";
+      svcRow.style.display = "flex";
+    } else {
+      svcRow.style.display = "none";
+    }
+  }
   document.getElementById("bkAmount").textContent  = "₹" + (b.total || 0).toLocaleString();
   const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(b.drop||"")}`;
   document.getElementById("bkNavigate").href = navUrl;

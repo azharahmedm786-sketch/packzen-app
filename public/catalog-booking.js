@@ -213,9 +213,9 @@
     if (t.quotes) note = "Some items are priced after we understand your requirement — we'll call you with the final price. You pay nothing now.";
     else if (t.estimate) note = "“From” prices are starting prices; we'll confirm the final amount before the service.";
     var sum = t.fixed + t.estimate;
-    var gstHtml = t.packingSubtotal > 0
-      ? '<div class="cat-total" style="font-size:.84rem;border-top:none;padding-top:2px;"><span>Taxable packing subtotal</span><span>' + inr(t.packingSubtotal) + "</span></div>" +
-        '<div class="cat-total" style="font-size:.84rem;border-top:none;padding-top:2px;"><span>Applicable GST (' + (t.taxPercent > 0 ? t.taxPercent + "%" : "Admin tax setting") + ")</span><span>" + (t.taxAmount > 0 ? inr(t.taxAmount) : "₹0 (GST-exclusive)") + "</span></div>"
+    var gstHtml = (t.packingSubtotal > 0 && t.taxAmount > 0)
+      ? '<div class="cat-total" style="font-size:.84rem;border-top:none;padding-top:2px;"><span>Packing subtotal</span><span>' + inr(t.packingSubtotal) + "</span></div>" +
+        '<div class="cat-total" style="font-size:.84rem;border-top:none;padding-top:2px;"><span>Applicable GST (' + t.taxPercent + "%)</span><span>" + inr(t.taxAmount) + "</span></div>"
       : "";
     box.innerHTML = rows + gstHtml +
       '<div class="cat-total"><span>' + (t.estimate || t.quotes ? "Estimated total" : "Final payable amount") + "</span><strong>" + (sum ? inr(sum) : "—") + "</strong></div>" +

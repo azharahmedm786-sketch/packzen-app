@@ -21,7 +21,7 @@
       '<p class="q-adv">' + esc(Q.sizeLabel) + ' move · ' + esc(Q.date) + (Q.timeSlot ? " · " + esc(Q.timeSlot) : "") + '</p>' +
       '<div class="q-total">' + inr(Q.total) + '</div><p class="q-adv">All-inclusive, fixed price' + (Q.discount > 0 ? " · includes " + inr(Q.discount) + (Q.discountKind === "weekday" ? " weekday saver" : " discount") : "") + '</p>' +
       '<div class="q-row"><span>From</span><span>' + esc(Q.pickup) + '</span></div><div class="q-row"><span>To</span><span>' + esc(Q.drop) + '</span></div>' +
-      '<div class="q-row"><span>Book now with</span><span><b>' + inr(Q.advance) + '</b> advance (' + (Number(Q.advancePercent) || 15) + '%)</span></div><div class="q-row"><span>Pay on moving day</span><span>' + inr(Q.total - Q.advance) + '</span></div>' +
+      '<div class="q-row"><span>Book now with</span><span><b>' + inr(Q.advance) + '</b> advance (' + (Number(Q.advancePercent) || 10) + '%)</span></div><div class="q-row"><span>Pay on moving day</span><span>' + inr(Q.total - Q.advance) + '</span></div>' +
       '<ul class="q-inc"><li>Loading &amp; unloading</li><li>Truck &amp; fuel</li><li>Floors as discussed</li><li>Damage cover up to ₹10,000</li>' + items.map(function (i) { return "<li>" + esc(i) + "</li>"; }).join("") + '</ul>' +
       (Q.expired ? '<p class="pc-error">This quote has expired. Call <a href="tel:9945095453">99450 95453</a> and we’ll refresh it.</p>' :
         '<button class="pc-btn q-cta" id="qBook">Book &amp; pay ' + inr(Q.advance) + ' advance</button><div id="qAuth"></div><p class="q-note">Full refund if you cancel before your moving day. Secure payment by Razorpay.</p>') +
@@ -67,12 +67,34 @@
           description: "Advance for your " + Q.sizeLabel + " move", prefill: { name: Q.customerName, contact: Q.phone }, theme: { color: "#1F9D5C" },
           handler: function (resp) {
             b.textContent = "Payment received — confirming…";
-            post("/verifyRazorpayPayment", { razorpay_order_id: resp.razorpay_order_id, razorpay_payment_id: resp.razorpay_payment_id, razorpay_signature: resp.razorpay_signature })
-              .then(function (v) {
-                if (window.pzTrack) window.pzTrack("purchase", { transaction_id: v.data.bookingRef || o.orderId, value: Q.advance, currency: "INR", items: [{ item_name: "Moving (quote link)", item_category: "move", price: Q.total }] });
-                box.innerHTML = '<h1 style="font-family:var(--nb-display)">Booked ✓</h1><p>' + (v.data.bookingRef ? "Booking <b>" + esc(v.data.bookingRef) + "</b> is confirmed." : "Payment received — your booking is being confirmed and will appear in My Bookings in a few minutes.") +
-                  ' You’ll get an SMS and email. Balance ' + inr(Q.total - Q.advance) + ' is payable on moving day.</p><a class="pc-btn" href="/index.html#bookings">Go to My Bookings</a>';
-              }).catch(function () { box.innerHTML = "<h1>Payment received</h1><p>Your booking is being confirmed and will appear in My Bookings shortly. Call 99450 95453 if it doesn’t within 15 minutes.</p>"; });
+            var verifyPayload = { razorpay_order_id: resp.razorpay_order_id, razorpay_payment_id: resp.razorpay_payment_id, razorpay_signature: resp.razorpay_signature };
+            var delays = [0, 1500, 3000, 5000];
+            function attempt(idx) {
+              var wait = delays[idx] || 0;
+              return new Promise(function (resolve) { setTimeout(resolve, wait); })
+                .then(function () { return post("/verifyRazorpayPayment", verifyPayload); })
+                .then(function (v) {
+                  if ((v.status === 202 || v.status === 503) && idx < delays.length - 1) return attempt(idx + 1);
+                  return v;
+                })
+                .catch(function (err) {
+                  if (idx < delays.length - 1) return attempt(idx + 1);
+                  throw err;
+                });
+            }
+            attempt(0).then(function (v) {
+              var ok = v && v.status === 200 && v.data && v.data.success && v.data.bookingRef;
+              if (ok && window.pzTrack) {
+                window.pzTrack("purchase", { transaction_id: v.data.bookingRef, value: Q.advance, currency: "INR", items: [{ item_name: "Moving (quote link)", item_category: "move", price: Q.total }] });
+              }
+              var payRef = resp.razorpay_payment_id ? " (Payment ID: <code>" + esc(resp.razorpay_payment_id) + "</code>)" : "";
+              box.innerHTML = '<h1 style="font-family:var(--nb-display)">' + (ok ? "Booked ✓" : "Payment received") + '</h1><p>' +
+                (ok ? "Booking <b>" + esc(v.data.bookingRef) + "</b> is confirmed." : "Payment received" + payRef + " — your booking is being confirmed and will appear in My Bookings in a few minutes. Call 99450 95453 if it doesn’t within 15 minutes.") +
+                ' You’ll get an SMS and email. Balance ' + inr(Q.total - Q.advance) + ' is payable on moving day.</p><a class="pc-btn" href="/index.html#bookings">Go to My Bookings</a>';
+            }).catch(function () {
+              var payRef = resp.razorpay_payment_id ? " (Payment ID: <code>" + esc(resp.razorpay_payment_id) + "</code>)" : "";
+              box.innerHTML = "<h1>Payment received</h1><p>Your payment" + payRef + " is being confirmed and will appear in My Bookings shortly. Call 99450 95453 if it doesn’t within 15 minutes.</p>";
+            });
           },
           modal: { ondismiss: function () { b.disabled = false; b.innerHTML = "Book &amp; pay " + inr(Q.advance) + " advance"; } },
         }).open();

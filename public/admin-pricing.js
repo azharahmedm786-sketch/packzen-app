@@ -30,7 +30,7 @@
       ? JSON.parse(JSON.stringify(window.PackZenPricing.config))
       : {};
     return Object.assign({}, base, {
-      advancePercent: (base.payment && base.payment.advancePercent) || 15,
+      advancePercent: (base.payment && base.payment.advancePercent) || 10,
       fullPaymentDiscount: (base.payment && base.payment.fullPaymentDiscount) || 200,
       digital: Object.assign(
         { starter: 7999, business: 14999, ecommerce: 29999, carePlanMonthly: 999, advancePercent: 50 },
@@ -46,14 +46,9 @@
         base.packingPackages || {}
       ),
       cartonBox: Object.assign({ dimensions: "1.5 x 2 ft", pricePerBox: 60 }, base.cartonBox || {}),
-      internalMaterialCosts: {
-        stretchFilmRoll5Kg: 2500,
-        stretchFilmPerKg: 500,
-        bubbleWrapRoll5Kg: 2800,
-        bubbleWrapPerKg: 560,
-        foamSheet4x6: 500,
-        regularCartonBox: 60
-      }
+      // Do NOT embed private purchase costs in publicly served JS (D-04).
+      // Loaded strictly from the authenticated admin-only system_config/pricing read.
+      internalMaterialCosts: {}
     });
   }
 
@@ -74,7 +69,7 @@
     _currentConfig = c;
 
     // Payment & Global
-    setVal("pc_advancePercent", c.payment ? c.payment.advancePercent : (c.advancePercent || 15));
+    setVal("pc_advancePercent", c.payment ? c.payment.advancePercent : (c.advancePercent || 10));
     setVal("pc_fullPaymentDiscount", c.payment ? c.payment.fullPaymentDiscount : (c.fullPaymentDiscount || 200));
     setVal("pc_minimumFare", c.minimumFare != null ? c.minimumFare : 1999);
     setVal("pc_platformCommission", c.platformCommissionPercent != null ? c.platformCommissionPercent : 10);
@@ -154,16 +149,16 @@
     setVal("pc_pk_10_multi", pp.upTo10Multi && pp.upTo10Multi.price != null ? pp.upTo10Multi.price : 3600);
     setVal("pc_carton_box", c.cartonBox && c.cartonBox.pricePerBox != null ? c.cartonBox.pricePerBox : 60);
 
-    // Admin-only Private Internal Material Costs
+    // Admin-only Private Internal Material Costs (no hardcoded public defaults; D-04)
     const mc = c.internalMaterialCosts || {};
-    const st5 = mc.stretchFilmRoll5Kg != null ? mc.stretchFilmRoll5Kg : 2500;
-    const bu5 = mc.bubbleWrapRoll5Kg != null ? mc.bubbleWrapRoll5Kg : 2800;
+    const st5 = mc.stretchFilmRoll5Kg != null ? mc.stretchFilmRoll5Kg : "";
+    const bu5 = mc.bubbleWrapRoll5Kg != null ? mc.bubbleWrapRoll5Kg : "";
     setVal("pc_cost_stretch5kg", st5);
     setVal("pc_cost_bubble5kg", bu5);
-    setVal("pc_cost_foam4x6", mc.foamSheet4x6 != null ? mc.foamSheet4x6 : 500);
-    setVal("pc_cost_carton", mc.regularCartonBox != null ? mc.regularCartonBox : 60);
-    if ($("pc_cost_stretch_kg_hint")) $("pc_cost_stretch_kg_hint").textContent = "₹" + Math.round(st5 / 5) + " / kg";
-    if ($("pc_cost_bubble_kg_hint")) $("pc_cost_bubble_kg_hint").textContent = "₹" + Math.round(bu5 / 5) + " / kg";
+    setVal("pc_cost_foam4x6", mc.foamSheet4x6 != null ? mc.foamSheet4x6 : "");
+    setVal("pc_cost_carton", mc.regularCartonBox != null ? mc.regularCartonBox : "");
+    if ($("pc_cost_stretch_kg_hint")) $("pc_cost_stretch_kg_hint").textContent = st5 !== "" ? ("₹" + Math.round(Number(st5) / 5) + " / kg") : "—";
+    if ($("pc_cost_bubble_kg_hint")) $("pc_cost_bubble_kg_hint").textContent = bu5 !== "" ? ("₹" + Math.round(Number(bu5) / 5) + " / kg") : "—";
   }
 
   function collectPayload() {
@@ -182,7 +177,7 @@
       });
     });
 
-    const adv = valNum("pc_advancePercent", 15);
+    const adv = valNum("pc_advancePercent", 10);
     const fullDisc = valNum("pc_fullPaymentDiscount", 200);
 
     return {
@@ -271,14 +266,19 @@
       cartonBox: Object.assign({}, base.cartonBox || { dimensions: "1.5 x 2 ft" }, {
         pricePerBox: valNum("pc_carton_box", 60)
       }),
-      internalMaterialCosts: {
-        stretchFilmRoll5Kg: valNum("pc_cost_stretch5kg", 2500),
-        stretchFilmPerKg: Math.round(valNum("pc_cost_stretch5kg", 2500) / 5),
-        bubbleWrapRoll5Kg: valNum("pc_cost_bubble5kg", 2800),
-        bubbleWrapPerKg: Math.round(valNum("pc_cost_bubble5kg", 2800) / 5),
-        foamSheet4x6: valNum("pc_cost_foam4x6", 500),
-        regularCartonBox: valNum("pc_cost_carton", 60)
-      }
+      internalMaterialCosts: (() => {
+        const prev = (base && base.internalMaterialCosts) || {};
+        const st5 = valNum("pc_cost_stretch5kg", prev.stretchFilmRoll5Kg != null ? prev.stretchFilmRoll5Kg : 0);
+        const bu5 = valNum("pc_cost_bubble5kg", prev.bubbleWrapRoll5Kg != null ? prev.bubbleWrapRoll5Kg : 0);
+        return {
+          stretchFilmRoll5Kg: st5,
+          stretchFilmPerKg: Math.round(st5 / 5),
+          bubbleWrapRoll5Kg: bu5,
+          bubbleWrapPerKg: Math.round(bu5 / 5),
+          foamSheet4x6: valNum("pc_cost_foam4x6", prev.foamSheet4x6 != null ? prev.foamSheet4x6 : 0),
+          regularCartonBox: valNum("pc_cost_carton", prev.regularCartonBox != null ? prev.regularCartonBox : 0)
+        };
+      })()
     };
   }
 

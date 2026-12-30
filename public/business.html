@@ -36,8 +36,8 @@
 <main class="pc-wrap">
   <section class="pc-hero">
     <h1>PackZen for business</h1>
-    <p>Offices, PG owners, property managers and brokers in Bangalore: one partner for moves and home services, with priority scheduling, one point of contact and GST invoices.</p>
-    <ul class="pc-facts"><li>Office relocation and employee moves</li><li>Tenant move-outs, AC servicing and repairs for PGs and rentals</li><li>Priority slots and GST invoices</li></ul>
+    <p>Offices, PG owners, property managers and brokers in Bangalore: one partner for moves and home services, with priority scheduling, one point of contact and itemized booking invoices.</p>
+    <ul class="pc-facts"><li>Office relocation and employee moves</li><li>Tenant move-outs, AC servicing and repairs for PGs and rentals</li><li>Priority slots and itemized booking invoices</li></ul>
   </section>
   <form id="pzForm" class="pc-card" novalidate>
     <div class="pc-row">
@@ -50,7 +50,7 @@
       <label>Jobs per month (approx.)<select name="volume"><option>1–2</option><option>3–10</option><option>10+</option></select></label>
     </div>
     <label>Area / pincode<input name="area" maxlength="200" placeholder="e.g. Whitefield 560066"></label>
-    <label>GSTIN <small>(optional, for GST invoices)</small><input name="gstin" maxlength="15" placeholder="29ABCDE1234F1Z5"></label>
+    <label>GSTIN <small>(optional, for business records)</small><input name="gstin" maxlength="15" placeholder="29ABCDE1234F1Z5"></label>
     <label>What do you need? <small>(optional)</small><input name="needs" maxlength="200" placeholder="Office shift, tenant move-outs, AC servicing…"></label>
     <input name="website" tabindex="-1" autocomplete="off" class="pz-cb-hp" aria-hidden="true">
     <p id="pzErr" class="pc-error" role="alert"></p>
@@ -84,7 +84,7 @@
         if (j && j.error) throw new Error(j.error.message || "Could not send.");
         if (window.pzTrack) window.pzTrack("generate_lead", { method: "business_page" });
         form.hidden = true; var done = document.getElementById("pzDone"); done.hidden = false;
-        done.innerHTML = "<h2>Thank you ✓</h2><p>Our team will call you within one working day to set up your business account: priority slots, one point of contact and GST invoices.</p><p>Need something now? Call <a href=\"tel:9945095453\">99450 95453</a>.</p>";
+        done.innerHTML = "<h2>Thank you ✓</h2><p>Our team will call you within one working day to set up your business account: priority slots, one point of contact and itemized booking invoices.</p><p>Need something now? Call <a href=\"tel:9945095453\">99450 95453</a>.</p>";
       })
       .catch(function (x) { btn.disabled = false; btn.textContent = "Continue"; err.textContent = (x && x.message) || "Could not send. Please call 9945095453."; });
   });
