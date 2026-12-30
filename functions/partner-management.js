@@ -13,6 +13,7 @@
 "use strict";
 
 const crypto = require("crypto");
+const authRbac = require("./auth-rbac");
 
 class PartnerError extends Error {
   constructor(code, msg) {
@@ -566,6 +567,9 @@ async function handleCreatePartner(data, context, deps) {
     };
   });
 
+  if (result && result.uid && typeof deps.syncClaims === "function") {
+    await deps.syncClaims(result.uid).catch(() => {});
+  }
   return result;
 }
 
@@ -586,7 +590,7 @@ async function handleUpdatePartner(data, context, deps) {
   const pRef = db.collection("partners").doc(partnerDocId);
   const privRef = db.collection("partnerPrivate").doc(partnerDocId);
 
-  return db.runTransaction(async (tx) => {
+  const txResult = await db.runTransaction(async (tx) => {
     const pSnap = await tx.get(pRef);
     if (!pSnap.exists) throw new PartnerError("not-found", "Partner not found.");
     const cur = pSnap.data() || {};
@@ -658,6 +662,17 @@ async function handleUpdatePartner(data, context, deps) {
       }
       track("partnerStatus", d.partnerStatus);
       patch.verificationStatus = d.partnerStatus === "active" ? "approved" : (d.partnerStatus === "suspended" ? "rejected" : "pending");
+      if (d.partnerStatus === "active" && !("partnerAccessRevoked" in d)) {
+        track("partnerAccessRevoked", false);
+      } else if (["suspended", "inactive", "revoked", "rejected"].includes(d.partnerStatus) && !("partnerAccessRevoked" in d)) {
+        track("partnerAccessRevoked", true);
+      }
+    }
+    if ("partnerAccessRevoked" in d) {
+      if (typeof d.partnerAccessRevoked !== "boolean") {
+        throw new PartnerError("invalid-argument", "partnerAccessRevoked must be a boolean.");
+      }
+      track("partnerAccessRevoked", d.partnerAccessRevoked);
     }
     if ("commissionConfig" in d) {
       const nextCfg = sanitizeCommissionConfig(d.commissionConfig);
@@ -709,8 +724,28 @@ async function handleUpdatePartner(data, context, deps) {
       createdAt: deps.serverTimestamp()
     });
 
-    return { ok: true, partnerDocId, partnerId: cur.partnerId || partnerDocId, changedFields: Object.keys(changes) };
+    return {
+      ok: true,
+      partnerDocId,
+      partnerId: cur.partnerId || partnerDocId,
+      changedFields: Object.keys(changes),
+      _syncUid: (changes.partnerStatus || changes.partnerAccessRevoked) ? (cur.uid || partnerDocId) : null,
+      _revokeTokens: !!(
+        (changes.partnerAccessRevoked && patch.partnerAccessRevoked === true) ||
+        (changes.partnerStatus && patch.partnerStatus !== "active")
+      )
+    };
   });
+
+  if (txResult._syncUid && typeof deps.syncClaims === "function") {
+    await deps.syncClaims(txResult._syncUid).catch(() => {});
+  }
+  if (txResult._revokeTokens && txResult._syncUid && typeof deps.revokeRefreshTokens === "function") {
+    await deps.revokeRefreshTokens(txResult._syncUid).catch(() => {});
+  }
+  delete txResult._syncUid;
+  delete txResult._revokeTokens;
+  return txResult;
 }
 
 /**
@@ -751,8 +786,28 @@ async function handleListPartners(data, context, deps) {
 
   let privateDetail = null;
   if (filters.includePrivateDocId && role === "admin") {
-    const privSnap = await db.collection("partnerPrivate").doc(s(filters.includePrivateDocId, 128)).get();
+    const targetDocId = s(filters.includePrivateDocId, 128);
+    const privSnap = await db.collection("partnerPrivate").doc(targetDocId).get();
     if (privSnap.exists) privateDetail = privSnap.data();
+    // Immutable audit trail with ZERO sensitive KYC/bank values logged (B-11, SR-07 fail-closed)
+    if (typeof db.collection("partnerAuditLogs").doc === "function") {
+      try {
+        await db.collection("partnerAuditLogs").doc().set({
+          partnerDocId: targetDocId,
+          action: "admin_viewed_partner_kyc",
+          source: "adminListPartners",
+          actorUid: context.auth.uid,
+          actorEmail: s(context.auth.token && context.auth.token.email, 160),
+          actorRole: "admin",
+          foundPrivateDoc: !!privSnap.exists,
+          timestampMs: deps.now ? deps.now() : Date.now(),
+          createdAt: deps.serverTimestamp()
+        });
+      } catch (auditErr) {
+        (deps.logger || console).error("kyc_audit_write_failed", { action: "admin_viewed_partner_kyc", source: "adminListPartners", partnerDocId: targetDocId, error: auditErr && auditErr.message });
+        throw new PartnerError("internal", "Audit logging unavailable; private partner access blocked.");
+      }
+    }
   }
 
   return { partners: rows, privateDetail };
@@ -1119,9 +1174,43 @@ async function handleGetPartnerPortalSummary(data, context, deps) {
     throw new PartnerError("permission-denied", "You can only view your own partner portal data.");
   }
 
-  const callerClaimRole = String(context.auth.token && context.auth.token.role || "").toLowerCase();
-  if (!isAdmin && callerClaimRole === "driver") {
-    throw new PartnerError("permission-denied", "Driver-only accounts cannot access partner portal endpoints.");
+  const callerToken = (context.auth && context.auth.token) || {};
+  const callerClaimRole = String(callerToken.role || "").toLowerCase();
+  const hasPartnerCapability = callerToken.partnerApproved === true;
+
+  let callerUserData = {};
+  if (typeof db.collection("users").doc === "function") {
+    try {
+      const uSnap = await db.collection("users").doc(callerUid).get();
+      if (uSnap && uSnap.exists) callerUserData = uSnap.data() || {};
+    } catch (_) {}
+  }
+
+  if (!isAdmin && authRbac.isRecordSuspended(callerUserData, callerToken)) {
+    throw new PartnerError("permission-denied", "Your account is suspended or inactive.");
+  }
+
+  // B-02 Option A: partner portal access requires the separate server-minted partnerApproved claim.
+  // Driver role alone never grants partner portal access.
+  // Bounded zero-lockout transition: pre-B-02 `role:"partner"` tokens (`claimVersion < 3` with
+  // `partnerApproved === undefined`) may read ONLY if live Firestore confirms the partner doc is
+  // approved, active, and not revoked. Sunset this fallback after sync-partner-claims.js --verify
+  // exits 0 and 24h elapses so all claimVersion:2 JWTs have expired naturally.
+  const isLegacyPartnerToken =
+    !isAdmin &&
+    !hasPartnerCapability &&
+    callerClaimRole === "partner" &&
+    callerToken.partnerApproved === undefined &&
+    Number(callerToken.claimVersion || 0) < 3;
+
+  if (!isAdmin && !hasPartnerCapability && !isLegacyPartnerToken) {
+    if (callerClaimRole === "driver") {
+      throw new PartnerError("permission-denied", "Driver-only accounts cannot access partner portal endpoints.");
+    }
+    throw new PartnerError("permission-denied", "Approved partner capability is required to access partner portal endpoints.");
+  }
+  if (!isAdmin && callerUserData.partnerAccessRevoked === true) {
+    throw new PartnerError("permission-denied", "Your partner access has been revoked.");
   }
 
   let partnerSnap = null;
@@ -1151,8 +1240,11 @@ async function handleGetPartnerPortalSummary(data, context, deps) {
   if (!isAdmin && p.uid && p.uid !== callerUid && partnerDocId !== callerUid) {
     throw new PartnerError("permission-denied", "Access denied to this partner profile.");
   }
-  if (!isAdmin && (p.active === false || p.partnerAccessRevoked === true || ["suspended", "inactive", "rejected", "revoked"].includes(String(p.partnerStatus || "").toLowerCase()))) {
+  if (!isAdmin && !authRbac.isPartnerRecordActive(p)) {
     throw new PartnerError("permission-denied", "Your partner account is suspended or inactive.");
+  }
+  if (isLegacyPartnerToken && deps.logger && typeof deps.logger.info === "function") {
+    deps.logger.info("partner_portal_legacy_claim_transition", { uid: callerUid, claimVersion: Number(callerToken.claimVersion || 0) });
   }
 
   // Fetch bookings attributed by partnerDocId or partnerId (run separate bounded queries so indexes stay simple)
@@ -1240,6 +1332,7 @@ async function handleGetPartnerPortalSummary(data, context, deps) {
 
   return {
     found: true,
+    claimsNeedRefresh: !!isLegacyPartnerToken,
     partner: {
       partnerDocId,
       partnerId: p.partnerId || null,

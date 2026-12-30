@@ -2113,12 +2113,27 @@ async function refundCancelRequest(reqId, bookingId) {
   const req = await db.collection("cancelRequests").doc(reqId).get();
   const bk = await db.collection("bookings").doc(bookingId).get();
   if (!bk.exists) { toast("❌ Booking not found"); return; }
-  const b = bk.data(), amount = (Number(b.paid) || 0) - (Number(b.refundedAmount) || 0) - (Number(b.refundPendingAmount) || 0);
-  if (!(amount > 0)) { toast("Nothing left to refund"); return; }
-  if (!confirm(`Refund ₹${amount.toLocaleString("en-IN")} to the customer's original payment method for booking ${b.bookingRef || bookingId}?\n\nRazorpay usually credits it in 5–7 working days.`)) return;
+  const b = bk.data();
+  const offlineCollected = (Number(b.cashCollected) || 0) + (Number(b.offlineUpiCollected) || 0);
+  const onlinePaid = Math.max(0, (Number(b.paid) || 0) - offlineCollected);
+  const amount = Math.max(0, onlinePaid - (Number(b.refundedAmount) || 0) - (Number(b.refundPendingAmount) || 0));
+  if (!(amount > 0)) { toast("Nothing left to refund online" + (offlineCollected > 0 ? ` (₹${offlineCollected.toLocaleString("en-IN")} was collected offline)` : "")); return; }
+  const onlineIds = Array.isArray(b.onlinePaymentIds) && b.onlinePaymentIds.length
+    ? b.onlinePaymentIds.filter(Boolean)
+    : [b.paymentId, b.balancePaymentId].filter((x, i, a) => x && a.indexOf(x) === i);
+  if (!onlineIds.length) { toast("❌ No online Razorpay payment ID found on this booking."); return; }
+  let chosenPaymentId = onlineIds[0];
+  if (onlineIds.length > 1) {
+    const pick = prompt(`Multiple online payments found:\n${onlineIds.map((id, i) => `${i + 1}. ${id}`).join("\n")}\n\nEnter number (1-${onlineIds.length}) of the payment to refund:`, "1");
+    const idx = Number(pick) - 1;
+    if (!pick || !Number.isInteger(idx) || idx < 0 || idx >= onlineIds.length) return;
+    chosenPaymentId = onlineIds[idx];
+  }
+  const offlineNote = offlineCollected > 0 ? `\n\nNote: ₹${offlineCollected.toLocaleString("en-IN")} collected via cash/offline UPI is excluded from online refund.` : "";
+  if (!confirm(`Refund up to ₹${amount.toLocaleString("en-IN")} via Razorpay payment ${chosenPaymentId} for booking ${b.bookingRef || bookingId}?${offlineNote}\n\nRazorpay usually credits it in 5–7 working days.`)) return;
   requireAdmin(async () => {
     try {
-      const r = await _adminCallable("adminRefundPayment")({ bookingId, paymentId: b.paymentId, requestId: ("cancel_" + reqId).slice(0, 64),
+      const r = await _adminCallable("adminRefundPayment")({ bookingId, paymentId: chosenPaymentId, requestId: ("cancel_" + reqId + "_" + chosenPaymentId.slice(-6)).slice(0, 64),
         reason: "Customer cancellation: " + String((req.exists && req.data().reason) || "cancelled").slice(0, 150), full: true });
       await db.collection("cancelRequests").doc(reqId).update({ resolved: true });
       toast("✅ Refund started" + (r && r.data && r.data.status ? " (" + r.data.status + ")" : "") + " — it appears in Razorpay → Refunds");
@@ -2149,19 +2164,33 @@ async function adminCreateDriver() {
   setMsg("⏳ Creating driver account...", true);
   const btn = document.querySelector('[onclick="adminCreateDriver()"]');
   if (btn) { btn.disabled=true; btn.textContent="Creating..."; }
+  if (!window._firebase) return setMsg("⚠️ Firebase is not initialized.", false);
+  let secondaryApp = null;
+  let secondaryAuth = null;
   try {
     const { db } = window._firebase;
-    const secondaryApp  = firebase.initializeApp(firebase.app().options, "adminDriver_"+Date.now());
-    const secondaryAuth = secondaryApp.auth();
-    const cred      = await secondaryAuth.createUserWithEmailAndPassword(email.trim(), password);
+    secondaryApp = firebase.initializeApp(firebase.app().options, "adminDriver_" + Date.now());
+    secondaryAuth = secondaryApp.auth();
+    const cred = await secondaryAuth.createUserWithEmailAndPassword(email.trim(), password);
     const driverUid = cred.user.uid;
-    await secondaryAuth.signOut();
-    await secondaryApp.delete();
-    await db.collection("users").doc(driverUid).set({ name:name.trim(), email:email.trim(), phone:phone.trim()?"+91"+phone.trim():"", vehicle:vehicle||"", role:"driver", isOnline:false, rating:0, totalMoves:0, createdBy:adminUser?adminUser.uid:"admin", createdAt:firebase.firestore.FieldValue.serverTimestamp() });
-    try { await _adminCallable("adminUpsertDriverProfile")({ uid: driverUid, profile: { status: "active", vehicleIds: vehicle && PZ_VEHICLES.includes(vehicle) ? [vehicle] : [], skills: ["moving", "packing"], maxJobsPerDay: 3, serviceAreas: ["bangalore"] } }); } catch (e) { console.warn("driver profile", e && e.message); }
-    setMsg('✅ Driver "'+name.trim()+'" created and active! They can log in at packzenblr.in/driver.html with this email and password.', true);
-    toast("✅ Driver account created for "+name.trim());
-    ["newDriverName","newDriverEmail","newDriverPhone","newDriverVehicle","newDriverPassword"].forEach(id=>{const el=document.getElementById(id);if(el)el.value="";});
+    await db.collection("users").doc(driverUid).set({ name: name.trim(), email: email.trim(), phone: phone.trim() ? "+91" + phone.trim() : "", vehicle: vehicle || "", role: "driver", isOnline: false, rating: 0, totalMoves: 0, createdBy: adminUser ? adminUser.uid : "admin", createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    let profileSynced = true;
+    let profileErr = "";
+    try {
+      await _adminCallable("adminUpsertDriverProfile")({ uid: driverUid, profile: { status: "active", vehicleIds: vehicle && PZ_VEHICLES.includes(vehicle) ? [vehicle] : [], skills: ["moving", "packing"], maxJobsPerDay: 3, serviceAreas: ["bangalore"] } });
+    } catch (e) {
+      profileSynced = false;
+      profileErr = (e && e.message) || "profile/claims sync failed";
+      console.warn("driver profile sync failed:", profileErr);
+    }
+    if (profileSynced) {
+      setMsg('✅ Driver "' + name.trim() + '" created and active! They can log in at packzenblr.in/driver.html with this email and password.', true);
+      toast("✅ Driver account created for " + name.trim());
+    } else {
+      setMsg('⚠️ Auth account created, but driver profile/claims sync FAILED (' + profileErr + '). Open Drivers tab to retry profile setup before login.', false);
+      toast("⚠️ Driver created with incomplete profile — retry sync");
+    }
+    ["newDriverName", "newDriverEmail", "newDriverPhone", "newDriverVehicle", "newDriverPassword"].forEach(id => { const el = document.getElementById(id); if (el) el.value = ""; });
     loadDrivers();
   } catch(err) {
     if      (err.code==="auth/email-already-in-use") setMsg("⚠️ A driver with this email already exists.", false);
@@ -2169,6 +2198,8 @@ async function adminCreateDriver() {
     else if (err.code==="auth/weak-password")        setMsg("⚠️ Password is too weak. Use at least 6 characters.", false);
     else setMsg("⚠️ "+(err.message||"Failed to create driver."), false);
   } finally {
+    if (secondaryAuth) { await secondaryAuth.signOut().catch(() => {}); }
+    if (secondaryApp) { await secondaryApp.delete().catch(() => {}); }
     if (btn) { btn.disabled=false; btn.textContent="✅ Create Driver Account"; }
   }
 }
@@ -2304,18 +2335,27 @@ async function downloadInvoice(docId) {
     else if (b.total) addCharge("Move Charge", b.originalTotal || b.total);
 
     addCharge("Distance Charge", bd.distanceCharge);
+    addCharge("Labour & Helpers", bd.labourCharge);
     addCharge("Floor & Handling Charge", bd.floorCharge);
     addCharge("Packing Service", bd.packingCharge);
+    addCharge("Specialized Trade Services", bd.specializedTradeCharges);
+    addCharge("Waiting Charge", bd.waitingCharge);
+    addCharge("Long Carry Charge", bd.longCarryCharge);
+    addCharge("Storage Charge", bd.storageCharge);
     addCharge("Furniture & Assembly", bd.furnitureCharge);
     addCharge("Carton Boxes", bd.cartonCharge);
+    addCharge("Pass-Through Expenses", bd.passThroughExpenses);
 
     if (bd.surcharges && bd.surcharges.length > 0) {
        bd.surcharges.forEach(s => addCharge(`Surcharge (${s.label})`, s.amount));
     }
 
-    if (b.promoDiscount > 0 || bd.discount > 0) {
+    const discAmt = Number(b.promoDiscount || bd.discount || 0);
+    if (discAmt > 0) {
       doc.setTextColor(22, 163, 74); // Green
-      addCharge("Discount", -(b.promoDiscount || bd.discount));
+      doc.text("Discount", 16, yPos);
+      doc.text(`- Rs. ${fmt(discAmt)}`, 160, yPos);
+      yPos += 6;
       doc.setTextColor(0, 0, 0);
     }
 
@@ -2742,26 +2782,58 @@ function renderPartners(){
   const list = _partners.filter(p => (f === "all" || (p.verificationStatus||"pending") === f) && (tr === "all" || (p.partnerCategory||"movers") === tr));
   const docLink = (u, l) => u ? '<button type="button" class="btn-export pz-open-kyc" data-path="'+_pesc(u)+'" style="padding:4px 10px">'+l+'</button>' : '<span style="color:#B42318;font-size:.8rem">no '+l+'</span>';
   document.getElementById("partnersList").innerHTML = list.length ? list.map(p => {
-    const d = p.documents || {}, st = p.verificationStatus || "pending";
+    const st = p.verificationStatus || "pending";
     const when = p.createdAt && p.createdAt.toDate ? p.createdAt.toDate().toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"}) : "";
+    const panDisplay = p.panMasked || (p.hasPan ? "on file" : (p.panNumber ? "••••" + String(p.panNumber).slice(-4) : "-"));
+    const aadDisplay = p.aadhaarMasked || (p.hasAadhaar ? "on file" : (p.aadhaarLast4 ? "••••" + String(p.aadhaarLast4).slice(-4) : "-"));
+    const bankDisplay = p.bankMasked || (p.hasBankDetails ? "on file" : "-");
     return '<div class="ops-card" style="border-left-color:'+(st==="approved"?"#1F9D5C":st==="rejected"?"#B42318":"#FFB224")+';margin-bottom:10px">'+
       '<div class="ops-card-top"><b style="font-size:1rem">'+_pesc(p.ownerName||"-")+' · '+_pesc(p.businessName||"")+'</b><span><span class="ops-tag ops-tag-service">'+_pesc({movers:"Movers",ac:"AC",handyman:"Handyman",parcel:"Parcel",vehicle:"Vehicles"}[p.partnerCategory||"movers"]||p.partnerCategory)+'</span> <span class="ops-tag">'+_pesc(st)+'</span></span></div>'+
       '<div class="ops-who">'+_pesc(p.businessTypeLabel||p.businessType||"")+' · '+_pesc(p.vehicleTypeLabel||p.vehicleType||"no vehicle")+(p.vehicleRegNo?' ('+_pesc(p.vehicleRegNo)+')':'')+'</div>'+
       '<div class="ops-who"><a href="tel:'+_pesc(String(p.ownerPhone||"").replace(/^\+91/,""))+'">'+_pesc(p.ownerPhone||"")+'</a> · '+_pesc(p.email||"")+' · applied '+when+'</div>'+
-      '<div class="ops-meta">Skills: '+_pesc((p.skills||[]).join(", ")||"(not given — set from business type)")+' · Areas: '+_pesc((p.serviceAreas||[]).join(", ")||"-")+' · PAN '+_pesc(p.panNumber||"-")+' · Aadhaar ••••'+_pesc(p.aadhaarLast4||"")+'</div>'+
-      '<div class="ops-actions">'+docLink(d.aadhaar,"Aadhaar")+docLink(d.pan,"PAN")+docLink(d.vehicleRc,"RC")+docLink(d.insurance,"Insurance")+docLink(d.profilePhoto,"Photo")+'</div>'+
+      '<div class="ops-meta">Skills: '+_pesc((p.skills||[]).join(", ")||"(not given — set from business type)")+' · Areas: '+_pesc((p.serviceAreas||[]).join(", ")||"-")+' · PAN '+_pesc(panDisplay)+' · Aadhaar '+_pesc(aadDisplay)+' · Bank '+_pesc(bankDisplay)+'</div>'+
+      '<div class="ops-actions"><button type="button" class="btn-export pz-view-kyc" data-uid="'+_pesc(p.id)+'">View KYC &amp; Docs (Audited)</button>'+(p.kycStoredInPrivate ? '<span class="ops-tag" style="margin-left:4px">Isolated</span>' : '<span class="ops-tag" style="background:#FFF3DC;color:#9A5B00;margin-left:4px">Legacy</span>')+'</div>'+
+      '<div class="pz-kyc-panel" id="pzKycPanel_'+_pesc(p.id)+'" style="display:none;margin-top:8px;padding:10px;border:1px solid #d6e2dc;border-radius:10px;background:#F6F8F7;font-size:.84rem"></div>'+
       (p.rejectionReason && st==="rejected" ? '<div class="ops-meta" style="color:#B42318">Rejected: '+_pesc(p.rejectionReason)+'</div>' : '')+
       '<div class="ops-actions">'+(st!=="approved"?'<button class="btn-primary-sm" onclick="reviewPartner(\''+p.id+'\',\'approve\')">Approve</button>':'')+
         (st!=="rejected"?'<button class="btn-export" onclick="reviewPartner(\''+p.id+'\',\'reject\')">Reject</button>':'')+'</div></div>';
   }).join("") : '<div class="empty-td">No applications here.</div>';
-  document.querySelectorAll('#partnersList .pz-open-kyc').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const p = btn.getAttribute('data-path');
-      if (!p) return;
-      try {
-        if (window.PackZenStorage) await window.PackZenStorage.openPrivateDocument(p);
-        else if (/^https?:\/\//i.test(p)) window.open(p, '_blank', 'noopener,noreferrer');
-      } catch (e) { toast('❌ ' + (e.message || 'Could not open KYC document')); }
+  document.querySelectorAll('#partnersList .pz-view-kyc').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const uid = btn.getAttribute('data-uid');
+      const panel = document.getElementById('pzKycPanel_' + uid);
+      if (!uid || !panel) return;
+      requireAdmin(async () => {
+        btn.disabled = true;
+        btn.textContent = 'Loading…';
+        try {
+          const res = await _adminCallable('adminGetPartnerKyc')({ uid });
+          const k = res && res.data ? res.data : {};
+          const d = k.documents || {};
+          const b = k.bankDetails || {};
+          panel.innerHTML =
+            (k.legacyFallback ? '<div style="color:#9A5B00;margin-bottom:6px"><b>Legacy record:</b> run B-11 backfill script to isolate in partnerPrivate.</div>' : '') +
+            '<div><b>PAN:</b> ' + _pesc(k.panNumber || '-') + ' · <b>Aadhaar:</b> ••••' + _pesc(k.aadhaarLast4 || '-') + (k.gstNumber ? ' · <b>GST:</b> ' + _pesc(k.gstNumber) : '') + (k.ownerDob ? ' · <b>DOB:</b> ' + _pesc(k.ownerDob) : '') + '</div>' +
+            '<div style="margin-top:4px"><b>Bank:</b> ' + _pesc(b.bankName || '-') + ' · ' + _pesc(b.accountHolderName || '-') + ' · A/C ' + _pesc(b.accountNumber || '-') + ' · IFSC ' + _pesc(b.ifsc || '-') + (b.upiId ? ' · UPI ' + _pesc(b.upiId) : '') + '</div>' +
+            '<div class="ops-actions" style="margin-top:6px">' + docLink(d.aadhaar,'Aadhaar') + docLink(d.pan,'PAN') + docLink(d.vehicleRc,'RC') + docLink(d.insurance,'Insurance') + docLink(d.profilePhoto,'Photo') + '</div>';
+          panel.style.display = 'block';
+          panel.querySelectorAll('.pz-open-kyc').forEach(dbtn => {
+            dbtn.addEventListener('click', async () => {
+              const path = dbtn.getAttribute('data-path');
+              if (!path) return;
+              try {
+                if (window.PackZenStorage) await window.PackZenStorage.openPrivateDocument(path);
+                else if (/^https?:\/\//i.test(path)) window.open(path, '_blank', 'noopener,noreferrer');
+              } catch (e) { toast('❌ ' + (e.message || 'Could not open KYC document')); }
+            });
+          });
+        } catch (e) {
+          toast('❌ ' + (e && e.message ? e.message : 'Unauthorized or failed to load KYC'));
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'View KYC & Docs (Audited)';
+        }
+      });
     });
   });
 }

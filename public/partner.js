@@ -114,7 +114,14 @@ function requirePartner(onReady) {
             return;
           }
           var data = doc.data() || {};
-          if (data.active === false || ["suspended", "inactive", "rejected"].includes(String(data.partnerStatus || "").toLowerCase())) {
+function isPartnerActiveData(data) {
+  if (!data) return false;
+  if (data.active === false || data.partnerAccessRevoked === true) return false;
+  var ps = String(data.partnerStatus || "").toLowerCase();
+  return !["suspended", "inactive", "rejected", "revoked"].includes(ps);
+}
+
+          if (!isPartnerActiveData(data)) {
             window._firebase.auth.signOut();
             showToast("Your partner account is suspended or inactive. Contact support.");
             goLogin();
@@ -144,8 +151,20 @@ function requirePartner(onReady) {
           PZ.uid = user.uid;
           PZ.user = user;
           PZ.partner = data;
-          renderShell(data);
-          if (typeof onReady === "function") onReady(data);
+          // B-02 Zero-lockout: upgrade stale claimVersion < 3 JWTs at most once per session
+          // (no refresh loops, safe sign-out on expired/suspended sessions, preserves driver role).
+          var proceed = function () {
+            renderShell(data);
+            if (typeof onReady === "function") onReady(data);
+          };
+          if (window.PackZenAuth && typeof window.PackZenAuth.ensureClaimsSynced === "function") {
+            window.PackZenAuth.ensureClaimsSynced().then(function (syncState) {
+              if (syncState && (syncState.suspended || syncState.signedOut)) return;
+              proceed();
+            }).catch(proceed);
+            return;
+          }
+          proceed();
         });
       }).catch(function (err) {
           console.error(err);
@@ -251,7 +270,7 @@ function renderShell(partnerData) {
 }
 
 function toggleOnlineStatus() {
-  if (!PZ.uid) return;
+  if (!PZ.uid || PZ.preview) return;
   var newVal = !PZ.partner.online;
   var db = window._firebase.db;
   db.collection("partners").doc(PZ.uid).update({ online: newVal })
@@ -299,7 +318,12 @@ function initLoginPage() {
       if (!user) return;
       window._firebase.db.collection("partners").doc(user.uid).get().then(function (doc) {
         if (!doc.exists) return;
-        var status = doc.data().verificationStatus;
+        var pData = doc.data() || {};
+        if (!isPartnerActiveData(pData)) {
+          window._firebase.auth.signOut();
+          return;
+        }
+        var status = pData.verificationStatus;
         if (status === "approved") window.location.href = pzAfterLoginPage() || "partner-support.html";
         else if (status === "pending") window.location.href = "registration-success.html?status=pending";
         else if (status === "rejected") window.location.href = "registration-success.html?status=rejected";
@@ -339,7 +363,14 @@ function initLoginPage() {
             window._firebase.auth.signOut();
             return;
           }
-          var status = doc.data().verificationStatus;
+          var pData = doc.data() || {};
+          if (!isPartnerActiveData(pData)) {
+            errBox.textContent = "Your partner account is suspended or inactive. Please contact support.";
+            errBox.classList.add("show");
+            window._firebase.auth.signOut();
+            return;
+          }
+          var status = pData.verificationStatus;
           if (status === "approved") window.location.href = pzAfterLoginPage() || "partner-support.html";
           else if (status === "pending") window.location.href = "registration-success.html?status=pending";
           else window.location.href = "registration-success.html?status=rejected";
@@ -778,13 +809,17 @@ function showOtpEntry(bookingId) {
     var entered = digits.map(function (d) { return d.value; }).join("");
     var errBox = qs("#otpError");
     if (entered.length !== 4) { errBox.textContent = "Enter all 4 digits."; errBox.classList.add("show"); return; }
+    if (PZ.preview) {
+      if (typeof showToast === "function") showToast("Preview mode — OTP verification disabled.");
+      return;
+    }
     errBox.classList.remove("show");
     setBtnLoading(btn, true);
     var verifyFn = window.firebase && window.firebase.app().functions("asia-south1").httpsCallable("verifyCompletionOtp");
     verifyFn({ bookingId: bookingId, otp: entered })
       .then(function () {
-        if (typeof pzToast === "function") pzToast("Delivery verified and completed!");
-        if (typeof loadJobDetail === "function") loadJobDetail(bookingId);
+        setBtnLoading(btn, false);
+        if (typeof showToast === "function") showToast("Delivery verified and completed!");
       })
       .catch(function (err) {
         setBtnLoading(btn, false);
@@ -799,8 +834,11 @@ function showOtpEntry(bookingId) {
    =================================================================== */
 function initProfilePage() {
   requirePartner(function (partner) {
-    var bd = partner.bankDetails || {};
     var verified = partner.verificationStatus === "approved";
+    var hasAadhaarDoc = !!(partner.hasAadhaarDoc || partner.aadhaarUrl);
+    var hasPanDoc = !!(partner.hasPanDoc || partner.panUrl);
+    var bankHint = partner.bankMasked ? ("On file (" + pzEsc(partner.bankMasked) + ") — enter to update") : "Enter bank account number";
+    var ifscHint = partner.hasIfsc ? "On file — enter to update" : "e.g. HDFC0001234";
     qs("#portalContent").innerHTML =
       '<div class="pform-card">' +
         '<h3>Business Details</h3>' +
@@ -814,12 +852,12 @@ function initProfilePage() {
         '</form>' +
       '</div>' +
       '<div class="pform-card">' +
-        '<h3>Bank / UPI Details</h3>' +
+        '<h3>Bank / UPI Details <small id="pfKycMaskedMeta" style="font-weight:400;color:#64748b">' + pzEsc(partner.bankMasked ? ("(" + partner.bankMasked + ")") : "") + '</small></h3>' +
         '<div class="pform-row two-col">' +
-          '<div><label class="field-label">Account Holder</label><input id="pfBankHolder" form="profileForm" class="field-input" value="' + pzEsc(bd.accountHolder) + '"></div>' +
-          '<div><label class="field-label">Account Number</label><input id="pfBankAccount" form="profileForm" class="field-input" value="' + pzEsc(bd.accountNumber) + '"></div>' +
-          '<div><label class="field-label">IFSC Code</label><input id="pfBankIfsc" form="profileForm" class="field-input" value="' + pzEsc(bd.ifsc) + '"></div>' +
-          '<div><label class="field-label">UPI ID</label><input id="pfUpi" form="profileForm" class="field-input" value="' + pzEsc(bd.upi) + '"></div>' +
+          '<div><label class="field-label">Account Holder</label><input id="pfBankHolder" form="profileForm" class="field-input" placeholder="Enter to update"></div>' +
+          '<div><label class="field-label">Account Number</label><input id="pfBankAccount" form="profileForm" class="field-input" placeholder="' + bankHint + '"></div>' +
+          '<div><label class="field-label">IFSC Code</label><input id="pfBankIfsc" form="profileForm" class="field-input" placeholder="' + ifscHint + '"></div>' +
+          '<div><label class="field-label">UPI ID</label><input id="pfUpi" form="profileForm" class="field-input" placeholder="Enter to update"></div>' +
         '</div>' +
         '<div class="pform-actions"><button type="submit" form="profileForm" class="pz-btn pz-btn-primary" id="profileSaveBtn"><span class="btn-label">Save Changes</span></button></div>' +
       '</div>' +
@@ -827,40 +865,67 @@ function initProfilePage() {
         '<h3>KYC Documents <span id="kycStatusBadge" class="kyc-badge ' + (verified ? "verified" : "pending") + '">' + (verified ? "Verified" : "Pending Review") + '</span></h3>' +
         '<div class="pform-row two-col">' +
           '<div><label class="field-label">Aadhaar Card</label>' +
-            '<label class="upload-box"><input type="file" id="aadhaarUpload" accept="image/*,.pdf"><div class="upload-box-icon">📄</div><div class="upload-box-text">Upload Aadhaar</div><div class="upload-box-sub">JPG, PNG or PDF, max 5MB</div></label>' +
+            '<label class="upload-box"><input type="file" id="aadhaarUpload" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.pdf"><div class="upload-box-icon">📄</div><div class="upload-box-text">Upload Aadhaar</div><div class="upload-box-sub">JPG, PNG or PDF, max 5MB</div></label>' +
             '<div class="upload-progress" id="aadhaarUploadProgress"><div class="upload-progress-bar"></div></div>' +
-            '<div class="upload-preview" id="aadhaarPreview" style="display:' + (partner.aadhaarUrl ? "flex" : "none") + '">✅ Aadhaar on file</div></div>' +
+            '<div class="upload-preview" id="aadhaarPreview" style="display:' + (hasAadhaarDoc ? "flex" : "none") + '">✅ Aadhaar on file</div></div>' +
           '<div><label class="field-label">PAN Card</label>' +
-            '<label class="upload-box"><input type="file" id="panUpload" accept="image/*,.pdf"><div class="upload-box-icon">📄</div><div class="upload-box-text">Upload PAN</div><div class="upload-box-sub">JPG, PNG or PDF, max 5MB</div></label>' +
+            '<label class="upload-box"><input type="file" id="panUpload" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.pdf"><div class="upload-box-icon">📄</div><div class="upload-box-text">Upload PAN</div><div class="upload-box-sub">JPG, PNG or PDF, max 5MB</div></label>' +
             '<div class="upload-progress" id="panUploadProgress"><div class="upload-progress-bar"></div></div>' +
-            '<div class="upload-preview" id="panPreview" style="display:' + (partner.panUrl ? "flex" : "none") + '">✅ PAN on file</div></div>' +
+            '<div class="upload-preview" id="panPreview" style="display:' + (hasPanDoc ? "flex" : "none") + '">✅ PAN on file</div></div>' +
         '</div>' +
       '</div>';
 
+    // B-11: Load masked KYC status strictly from server callable (no raw account/PAN in DOM)
+    if (!PZ.preview && window.firebase && typeof window.firebase.app === "function") {
+      window.firebase.app().functions("asia-south1").httpsCallable("getOwnPartnerKycSummary")({})
+        .then(function (res) {
+          var k = res && res.data && res.data.kyc;
+          if (!k) return;
+          if (k.bankMasked && qs("#pfKycMaskedMeta")) qs("#pfKycMaskedMeta").textContent = "(" + k.bankMasked + ")";
+          if (k.hasAadhaarDoc && qs("#aadhaarPreview")) qs("#aadhaarPreview").style.display = "flex";
+          if (k.hasPanDoc && qs("#panPreview")) qs("#panPreview").style.display = "flex";
+        }).catch(function () {});
+    }
+
     qs("#profileForm").addEventListener("submit", function (e) {
       e.preventDefault();
+      if (PZ.preview) { showToast("Preview mode — changes disabled."); return; }
       var btn = qs("#profileSaveBtn");
       setBtnLoading(btn, true);
-      window._firebase.db.collection("partners").doc(PZ.uid).update({
+      var payload = {
         businessName: qs("#pfBusinessName").value.trim(),
         ownerName: qs("#pfOwnerName").value.trim(),
         phone: qs("#pfPhone").value.trim(),
         city: qs("#pfCity").value.trim(),
-        address: qs("#pfAddress").value.trim(),
-        bankDetails: {
-          accountHolder: qs("#pfBankHolder").value.trim(),
-          accountNumber: qs("#pfBankAccount").value.trim(),
-          ifsc: qs("#pfBankIfsc").value.trim().toUpperCase(),
-          upi: qs("#pfUpi").value.trim()
-        },
-        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      }).then(function () {
+        address: qs("#pfAddress").value.trim()
+      };
+      var bankHolder = qs("#pfBankHolder").value.trim();
+      var bankAcct = qs("#pfBankAccount").value.trim();
+      var bankIfsc = qs("#pfBankIfsc").value.trim().toUpperCase();
+      var bankUpi = qs("#pfUpi").value.trim();
+      // SR-02: Only send non-empty bank fields so leaving blank placeholders never wipes stored UPI/account data
+      var bankPatch = {};
+      if (bankHolder) bankPatch.accountHolderName = bankHolder;
+      if (bankAcct) bankPatch.accountNumber = bankAcct;
+      if (bankIfsc) bankPatch.ifsc = bankIfsc;
+      if (bankUpi) bankPatch.upiId = bankUpi;
+      if (Object.keys(bankPatch).length > 0) {
+        payload.bankDetails = bankPatch;
+      }
+      var fns = window._firebase.functions || window.firebase.app().functions("asia-south1");
+      fns.httpsCallable("updatePartnerKycDetails")(payload).then(function (res) {
         setBtnLoading(btn, false);
+        var k = res && res.data && res.data.kyc;
+        if (k && k.bankMasked && qs("#pfKycMaskedMeta")) qs("#pfKycMaskedMeta").textContent = "(" + k.bankMasked + ")";
+        qs("#pfBankHolder").value = "";
+        qs("#pfBankAccount").value = "";
+        qs("#pfBankIfsc").value = "";
+        qs("#pfUpi").value = "";
         showToast("✅ Profile updated");
       }).catch(function (err) {
         setBtnLoading(btn, false);
         console.error(err);
-        showToast("⚠️ Couldn't save changes");
+        showToast("⚠️ " + ((err && err.message) || "Couldn't save changes"));
       });
     });
 
@@ -873,9 +938,16 @@ function setupDocUpload(inputId, field, previewId) {
   var input = qs("#" + inputId);
   if (!input) return;
   input.addEventListener("change", function () {
+    if (PZ.preview) { showToast("Preview mode — uploads disabled."); return; }
     var file = input.files[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) { showToast("⚠️ File must be under 5MB"); return; }
+    var allowedTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif", "application/pdf"];
+    if (file.type && allowedTypes.indexOf(file.type.toLowerCase()) === -1) {
+      showToast("⚠️ Only JPG, PNG, WebP, HEIC or PDF files are allowed");
+      input.value = "";
+      return;
+    }
+    if (file.size === 0 || file.size > 5 * 1024 * 1024) { showToast("⚠️ File must be under 5MB"); input.value = ""; return; }
     var progressWrap = qs("#" + inputId + "Progress");
     var bar = progressWrap ? qs(".upload-progress-bar", progressWrap) : null;
     if (progressWrap) progressWrap.classList.add("show");
@@ -890,12 +962,18 @@ function setupDocUpload(inputId, field, previewId) {
       console.error(err);
       showToast("⚠️ Upload failed");
     }, function () {
-      var update = {}; update[field] = storagePath;
-      window._firebase.db.collection("partners").doc(PZ.uid).update(update).then(function () {
+      var docKey = field === "panUrl" ? "pan" : "aadhaar";
+      var update = { documents: {} };
+      update.documents[docKey] = storagePath;
+      var fns = window._firebase.functions || window.firebase.app().functions("asia-south1");
+      fns.httpsCallable("updatePartnerKycDetails")(update).then(function () {
         showToast("✅ Document uploaded");
         var preview = qs("#" + previewId);
-        if (preview) { preview.style.display = "flex"; preview.innerHTML = "✅ " + file.name + " uploaded"; }
+        if (preview) { preview.style.display = "flex"; preview.innerHTML = "✅ " + pzEsc(file.name) + " uploaded"; }
         if (progressWrap) progressWrap.classList.remove("show");
+      }).catch(function (err) {
+        console.error(err);
+        showToast("⚠️ " + ((err && err.message) || "Couldn't save document reference"));
       });
     });
   });
@@ -1108,6 +1186,7 @@ function closeDriverModal() { qs("#driverModal").style.display = "none"; }
 
 function saveDriver(e) {
   e.preventDefault();
+  if (PZ.preview) { showToast("Preview mode — changes disabled."); return; }
   var id = qs("#driverId").value;
   var payload = {
     name: qs("#driverName").value.trim(),
@@ -1151,7 +1230,7 @@ function initVehiclesPage() {
               '<div><label class="field-label">Vehicle Number</label><input id="vehicleNumber" class="field-input" placeholder="KA 01 AB 1234" required></div>' +
               '<div><label class="field-label">Load Capacity</label><input id="vehicleCapacity" class="field-input" placeholder="e.g. 750 kg"></div>' +
               '<div><label class="field-label">RC Document</label>' +
-                '<label class="upload-box"><input type="file" id="vehicleRcUpload" accept="image/*,.pdf"><div class="upload-box-icon">📄</div><div class="upload-box-text">Upload RC</div><div class="upload-box-sub">JPG, PNG or PDF, max 5MB</div></label></div>' +
+                '<label class="upload-box"><input type="file" id="vehicleRcUpload" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.pdf"><div class="upload-box-icon">📄</div><div class="upload-box-text">Upload RC</div><div class="upload-box-sub">JPG, PNG or PDF, max 5MB</div></label></div>' +
             '</div>' +
             '<div class="pform-actions"><button type="submit" class="pz-btn pz-btn-primary btn-block" id="vehicleSaveBtn"><span class="btn-label">Save Vehicle</span></button></div>' +
           '</form>' +
@@ -1217,13 +1296,24 @@ function saveVehicle(e) {
     status: "active"
   };
   if (!payload.number) { showToast("⚠️ Vehicle number is required"); return; }
+  var rcFile = qs("#vehicleRcUpload").files[0];
+  if (rcFile) {
+    var allowedRcTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif", "application/pdf"];
+    if (rcFile.type && allowedRcTypes.indexOf(rcFile.type.toLowerCase()) === -1) {
+      showToast("⚠️ RC must be JPG, PNG, WebP, HEIC or PDF");
+      return;
+    }
+    if (rcFile.size === 0 || rcFile.size > 5 * 1024 * 1024) {
+      showToast("⚠️ RC file must be under 5MB");
+      return;
+    }
+  }
   var btn = qs("#vehicleSaveBtn");
   setBtnLoading(btn, true);
   var col = window._firebase.db.collection("partners").doc(PZ.uid).collection("vehicles");
   var promise = id ? col.doc(id).update(payload) : col.add(Object.assign({}, payload, { addedAt: firebase.firestore.FieldValue.serverTimestamp() }));
   promise.then(function (ref) {
     var vehicleId = id || (ref && ref.id);
-    var rcFile = qs("#vehicleRcUpload").files[0];
     if (rcFile && vehicleId) {
       var rcPath = "partners/" + PZ.uid + "/vehicles/" + vehicleId + "/rc_" + Date.now() + "_" + rcFile.name.replace(/[^A-Za-z0-9._-]/g, "_");
       var storageRef = firebase.storage().ref().child(rcPath);
@@ -1349,8 +1439,14 @@ window.addEventListener("beforeunload", pzClearListeners);
 
 
 /* -------------------- Earnings (same maths as the crew app) -------------------- */
-var PZ_PLATFORM_PCT = 10;   // PackZen's share; same as the crew app and pricing engine
+function getPartnerPlatformPct() {
+  var cfg = window.PackZenPricing && window.PackZenPricing.config;
+  var pct = cfg && Number(cfg.platformCommissionPercent);
+  return (Number.isFinite(pct) && pct >= 0 && pct <= 50) ? pct : 10;
+}
+var PZ_PLATFORM_PCT = getPartnerPlatformPct();   // Synced from system_config/pricing when pz-pricing-sync.js is loaded
 function initEarningsPage() {
+  PZ_PLATFORM_PCT = getPartnerPlatformPct();
   requirePartner(function () {
     var box = qs("#portalContent");
     box.innerHTML = '<div id="pzPartnerCommSection" style="margin-bottom:16px"></div><div class="pform-card"><h3>Your crew job earnings</h3><p class="pc-small">Completed crew jobs, your share after PackZen\'s ' + PZ_PLATFORM_PCT + '% fee, cash you collected and payouts.</p><div id="pzEarn">Loading…</div></div>';

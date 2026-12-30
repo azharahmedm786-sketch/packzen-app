@@ -103,9 +103,11 @@ exports.sendSMS = functions
     try {
     
       const result = await sendMsg91SMS(authKey, senderId, mobile, message);
-      console.log(`✅ SMS sent to ${mobile}:`, result);
+      const isSim = !!(result && result.simulated);
+      console.log(`${isSim ? "🛡️  SMS simulated for" : "✅ SMS sent to"} ${mobile}:`, result);
       await docRef.update({
-        status: "sent",
+        status: isSim ? "simulated_sent" : "sent",
+        ...(isSim ? { simulated: true } : {}),
         sentAt: admin.firestore.FieldValue.serverTimestamp(),
         response: JSON.stringify(result).slice(0, 500)
       });
@@ -174,8 +176,8 @@ function sendMsg91SMS(authKey, senderId, mobile, message) {
       res.on("end", () => {
         try {
           const parsed = JSON.parse(body);
-          if (parsed.type === "success") resolve(parsed);
-          else reject(new Error(parsed.message || body));
+          if (res.statusCode >= 200 && res.statusCode < 300 && parsed.type === "success") resolve(parsed);
+          else reject(new Error(parsed.message || `HTTP ${res.statusCode}: ${body.slice(0, 200)}`));
         } catch {
           reject(new Error("Invalid response: " + body.slice(0, 200)));
         }
@@ -331,7 +333,7 @@ async function getServerPaymentConfig(db = admin.firestore()) {
 
 function applyPaymentConfig(quote, paymentCfg) {
   if (!quote || !quote.valid || !quote.paymentOptions) return quote;
-  const baseAdv = Number(PackZenPricing.config && PackZenPricing.config.payment && PackZenPricing.config.payment.advancePercent) || 15;
+  const baseAdv = Number(PackZenPricing.config && PackZenPricing.config.payment && PackZenPricing.config.payment.advancePercent) || 10;
   const baseDisc = Number(PackZenPricing.config && PackZenPricing.config.payment && PackZenPricing.config.payment.fullPaymentDiscount);
   const rawAdv = Number(paymentCfg && paymentCfg.advancePercent);
   const rawDisc = Number(paymentCfg && paymentCfg.fullPaymentDiscount);
@@ -458,9 +460,14 @@ exports.calculatePackingQuote = functions
     ], functions.logger);
     if (!rl.ok) return res.status(429).json({ ok: false, error: "Too many quote requests. Please wait a moment." });
     const body = req.body && req.body.data ? req.body.data : (req.body || {});
-    const fullCfg = await PRICING_CONFIG_MOD.loadPricingConfig(admin.firestore(), { logger: functions.logger });
-    const result = PackZenPricing.calculatePackingQuote(body, fullCfg);
-    return res.status(result.valid ? 200 : 400).json(Object.assign({ ok: !!result.valid }, result));
+    try {
+      const fullCfg = await PRICING_CONFIG_MOD.loadPricingConfig(admin.firestore(), { logger: functions.logger });
+      const result = PackZenPricing.calculatePackingQuote(body, fullCfg);
+      return res.status(result.valid ? 200 : 400).json(Object.assign({ ok: !!result.valid }, result));
+    } catch (err) {
+      functions.logger.error("calculate_packing_quote_error", { message: String(err && err.message).slice(0, 120) });
+      return res.status(500).json({ ok: false, error: "Could not calculate packing quote right now." });
+    }
   });
 
 
@@ -714,7 +721,7 @@ exports.createBooking = functions
     }
     if (bookingDetails.photos !== undefined) {
       if (!Array.isArray(bookingDetails.photos) || bookingDetails.photos.length > 8 ||
-          bookingDetails.photos.some((p) => typeof p !== "string" || p.length > 2048)) {
+          bookingDetails.photos.some((p) => typeof p !== "string" || p.length > 2048 || !/^https:\/\//i.test(p.trim()))) {
         throw new functions.https.HttpsError("invalid-argument", "Invalid photos list.");
       }
     }
@@ -769,7 +776,7 @@ exports.createBooking = functions
           if (refInput) {
             try {
               const pAttr = await partnerMgmt.readPartnerAttributionTx(tx, db, { referralCode: refInput, partnerId: refInput });
-              if (pAttr) {
+              if (pAttr && pAttr.partnerUid !== context.auth.uid) {
                 const cCalc = partnerMgmt.calculateCommissionFromRule(pAttr.commissionConfig, {
                   division: "logistics", serviceType: finalPayload.moveType || "house_shifting", finalAgreedAmount: quote.finalTotal
                 });
@@ -779,7 +786,9 @@ exports.createBooking = functions
                   commissionRuleSnapshot: cCalc, commissionAmount: cCalc.commissionAmount, commissionStatus: "pending"
                 });
               }
-            } catch (_) {}
+            } catch (attrErr) {
+              functions.logger.warn("create_booking_legacy_partner_attr_failed", { error: attrErr && attrErr.message });
+            }
           }
           try {
             const producers = require("./automation-producers");
@@ -836,7 +845,7 @@ exports.createBooking = functions
       if (refInput) {
         try {
           const pAttr = await partnerMgmt.readPartnerAttributionTx(tx, db, { referralCode: refInput, partnerId: refInput });
-          if (pAttr) {
+          if (pAttr && pAttr.partnerUid !== context.auth.uid) {
             const cCalc = partnerMgmt.calculateCommissionFromRule(pAttr.commissionConfig, {
               division: "logistics", serviceType: finalPayload.moveType || "house_shifting", finalAgreedAmount: quote.finalTotal
             });
@@ -846,7 +855,9 @@ exports.createBooking = functions
               commissionRuleSnapshot: cCalc, commissionAmount: cCalc.commissionAmount, commissionStatus: "pending"
             });
           }
-        } catch (_) {}
+        } catch (attrErr) {
+          functions.logger.warn("create_booking_partner_attr_failed", { error: attrErr && attrErr.message });
+        }
       }
 
       // PackZen 3.0: Enqueue transactional booking.created event BEFORE writes (Firestore read-before-write rule)
@@ -1023,7 +1034,7 @@ const movePayment = require("./move-payment");
 // move-payment.js (Phase 1 payment correctness); this only injects I/O.
 function movePaymentDeps(extra) {
   return Object.assign({
-    verifyIdToken: (token) => admin.auth().verifyIdToken(token),
+    verifyIdToken: (token, checkRevoked) => admin.auth().verifyIdToken(token, checkRevoked),
     db: admin.firestore(),
     serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
     now: () => Date.now(),
@@ -1128,13 +1139,15 @@ exports.reconcileRazorpayPayments = functions
       if (e instanceof PaymentEnvironmentError) return null;
       throw e;
     }
-    await paymentWebhook.reconcilePendingPayments(movePaymentDeps({
+    const deps = movePaymentDeps({
       fetchOrderPayments: async (orderId) => {
         const r = await razorpay.orders.fetchPayments(orderId);
         return (r && r.items) || [];
       },
       sendConfirmation: (data) => sendBookingConfirmationEmail(data),
-    }));
+    });
+    await paymentWebhook.reconcilePendingPayments(deps);
+    await paymentWebhook.reconcileBalanceOrders(deps);
     return null;
   });
 
@@ -1206,6 +1219,7 @@ function staffDeps() {
     isAdvisor: async (ctx) => authRbac.isCallerAdvisor(admin, ctx),
     isDriver: async (ctx) => authRbac.isCallerDriver(admin, ctx),
     syncClaims: (uid) => authRbac.syncUserClaims(admin, uid),
+    revokeRefreshTokens: (uid) => admin.auth().revokeRefreshTokens(uid),
     writeAuditLog: (entry) => authRbac.writeSecurityAuditLog(admin.firestore(), entry, {
       now: () => Date.now(),
       serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
@@ -1278,6 +1292,10 @@ function customerCallable(handler) {
         db: admin.firestore(), now: () => Date.now(), logger: functions.logger, keyId: RAZORPAY_KEY_ID.value(),
         keySecret: RAZORPAY_KEY_SECRET.value(), signatureMatches: require("./move-payment")._internal.signatureMatches,
         createOrder: (o) => razorpay.orders.create(o), fetchPayment: (id) => razorpay.payments.fetch(id),
+        rateLimit: (uid, ctx, opName) => rateLimit.consumeAll(admin.firestore(), [
+          { scope: opName + "Uid", subject: uid, limit: 20, windowMs: 10 * 60 * 1000 },
+          { scope: opName + "Ip", subject: rateLimit.clientIp(ctx && ctx.rawRequest), limit: 40, windowMs: 10 * 60 * 1000 },
+        ], functions.logger),
       });
     } catch (e) {
       if (e instanceof PaymentEnvironmentError) throw new functions.https.HttpsError(e.httpsCode, e.publicMessage);
@@ -1947,6 +1965,8 @@ function buildPartnerDeps() {
     staffRole: (ctx) => staffRole(ctx),
     serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
     now: () => Date.now(),
+    syncClaims: (uid) => authRbac.syncUserClaims(admin, uid),
+    revokeRefreshTokens: (uid) => admin.auth().revokeRefreshTokens(uid),
     resolvePartnerAccount: async ({ name, phone, email }, staffUid) => {
       const res = await resolveCustomer(admin, { name, phone, email }, staffUid);
       return { uid: res && res.customerUid, accountCreated: !!(res && res.accountCreated), setPasswordLink: (res && res.setPasswordLink) || null };
@@ -1975,6 +1995,39 @@ exports.adminListPartners            = partnerCallable(partnerMgmt.handleListPar
 exports.adminManageCommission        = partnerCallable(partnerMgmt.handleManageCommission);
 exports.adminRecordPartnerPayout     = partnerCallable(partnerMgmt.handleRecordPartnerPayout);
 exports.getPartnerPortalSummary      = partnerCallable(partnerMgmt.handleGetPartnerPortalSummary);
+
+// B-11: Strict server-side partner KYC & bank isolation (raw values strictly in partnerPrivate/{uid})
+const partnerKyc = require("./partner-kyc");
+function partnerKycCallable(fn) {
+  return functions.region("asia-south1").https.onCall(async (data, context) => {
+    try {
+      return await fn(data, context, {
+        db: admin.firestore(),
+        isAdmin: (ctx) => isCallerAdmin(admin, ctx),
+        serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+        now: () => Date.now(),
+        logger: functions.logger,
+        rateLimit: (uid, ctx, opName) => {
+          const isRead = opName === "getOwnPartnerKycSummary" || opName === "adminGetPartnerKyc";
+          return rateLimit.consumeAll(admin.firestore(), [
+            { scope: opName + "Uid", subject: uid, limit: isRead ? 60 : 20, windowMs: 10 * 60 * 1000 },
+            { scope: opName + "Ip", subject: rateLimit.clientIp(ctx && ctx.rawRequest), limit: isRead ? 120 : 40, windowMs: 10 * 60 * 1000 },
+          ], functions.logger);
+        },
+      });
+    } catch (err) {
+      if (err instanceof partnerKyc.KycError) {
+        throw new functions.https.HttpsError(err.code, err.publicMessage);
+      }
+      functions.logger.error("partner_kyc_error", { message: String(err && err.message).slice(0, 120) });
+      throw new functions.https.HttpsError("internal", "Partner KYC operation failed.");
+    }
+  });
+}
+exports.submitPartnerKyc        = partnerKycCallable(partnerKyc.handleSubmitPartnerKyc);
+exports.updatePartnerKycDetails = partnerKycCallable(partnerKyc.handleUpdatePartnerKycDetails);
+exports.getOwnPartnerKycSummary = partnerKycCallable(partnerKyc.handleGetOwnPartnerKycSummary);
+exports.adminGetPartnerKyc      = partnerKycCallable(partnerKyc.handleAdminGetPartnerKyc);
 
 function buildInternalBookingDeps() {
   return {

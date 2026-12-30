@@ -564,7 +564,7 @@
         <div class="field-group">
           <label class="field-label"><span class="field-icon">📄</span> Aadhaar Photo / PDF <span aria-hidden="true" style="color:#dc2626">*</span></label>
           <div class="upload-zone" id="uzAadhaar">
-            <input type="file" accept="image/*,application/pdf" id="fileAadhaar" onchange="handleFileSelect('fileAadhaar','uzAadhaar','docAadhaarName')">
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.pdf" id="fileAadhaar" onchange="handleFileSelect('fileAadhaar','uzAadhaar','docAadhaarName')">
             <div class="uz-icon">📷</div>
             <div class="uz-label">Tap to upload Aadhaar</div>
             <div class="uz-sub">Front &amp; back together · Max 5 MB</div>
@@ -582,7 +582,7 @@
         <div class="field-group">
           <label class="field-label"><span class="field-icon">📄</span> PAN Card Photo <span aria-hidden="true" style="color:#dc2626">*</span></label>
           <div class="upload-zone" id="uzPan">
-            <input type="file" accept="image/*,application/pdf" id="filePan" onchange="handleFileSelect('filePan','uzPan','docPanName')">
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.pdf" id="filePan" onchange="handleFileSelect('filePan','uzPan','docPanName')">
             <div class="uz-icon">📷</div>
             <div class="uz-label">Tap to upload PAN Card</div>
             <div class="uz-sub">Clear photo · Max 5 MB</div>
@@ -594,7 +594,7 @@
         <div class="field-group">
           <label class="field-label"><span class="field-icon"><i data-lucide="truck"></i></span> Vehicle RC (Registration Certificate) <span aria-hidden="true" style="color:#dc2626">*</span></label>
           <div class="upload-zone" id="uzRC">
-            <input type="file" accept="image/*,application/pdf" id="fileRC" onchange="handleFileSelect('fileRC','uzRC','docRCName')">
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.pdf" id="fileRC" onchange="handleFileSelect('fileRC','uzRC','docRCName')">
             <div class="uz-icon">📷</div>
             <div class="uz-label">Tap to upload Vehicle RC</div>
             <div class="uz-sub">Both sides · Max 5 MB</div>
@@ -606,7 +606,7 @@
         <div class="field-group">
           <label class="field-label"><span class="field-icon"><i data-lucide="shield-check"></i></span> Vehicle Insurance <span aria-hidden="true" style="color:#dc2626">*</span></label>
           <div class="upload-zone" id="uzInsurance">
-            <input type="file" accept="image/*,application/pdf" id="fileInsurance" onchange="handleFileSelect('fileInsurance','uzInsurance','docInsuranceName')">
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.pdf" id="fileInsurance" onchange="handleFileSelect('fileInsurance','uzInsurance','docInsuranceName')">
             <div class="uz-icon">📷</div>
             <div class="uz-label">Tap to upload Insurance</div>
             <div class="uz-sub">Valid policy · Max 5 MB</div>
@@ -618,7 +618,7 @@
         <div class="field-group">
           <label class="field-label"><span class="field-icon">🤳</span> Profile / Business Photo</label>
           <div class="upload-zone" id="uzProfile">
-            <input type="file" accept="image/*" id="fileProfile" onchange="handleFileSelect('fileProfile','uzProfile','docProfileName')">
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif" id="fileProfile" onchange="handleFileSelect('fileProfile','uzProfile','docProfileName')">
             <div class="uz-icon">📷</div>
             <div class="uz-label">Tap to upload Profile Photo</div>
             <div class="uz-sub">Optional · Max 5 MB</div>
@@ -771,9 +771,9 @@
 <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-storage-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-functions-compat.js"></script>
 <script src="env-config.js"></script>
 <script src="firebase-config.js"></script>
-<script src="https://packzen-config.azharahmedm786.workers.dev"></script>
 <script src="partner.js?v=4"></script>
 
 <script>
@@ -892,8 +892,18 @@ function handleFileSelect(inputId, zoneId, statusId) {
   const status = document.getElementById(statusId);
   if (!input || !input.files || !input.files[0]) return;
   const file = input.files[0];
-  if (file.size > 5 * 1024 * 1024) {
-    showToast('File too large. Max 5 MB allowed.');
+  const allowedMimes = inputId === 'fileProfile'
+    ? ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif']
+    : ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf'];
+  if (file.type && !allowedMimes.includes(file.type.toLowerCase())) {
+    showToast(inputId === 'fileProfile'
+      ? 'Only JPG, PNG, WebP or HEIC images are allowed.'
+      : 'Only JPG, PNG, WebP, HEIC or PDF files are allowed.');
+    input.value = '';
+    return;
+  }
+  if (file.size === 0 || file.size > 5 * 1024 * 1024) {
+    showToast('File must be between 1 byte and 5 MB.');
     input.value = '';
     return;
   }
@@ -1091,10 +1101,16 @@ async function submitRegistration() {
     const password = document.getElementById('regPassword').value;
 
     try {
-      // ── 1. Create Firebase Auth user ────────────────
-      setStatus('Creating your account…');
-      const cred = await auth.createUserWithEmailAndPassword(email, password);
-      const uid  = cred.user.uid;
+      // ── 1. Create Firebase Auth user (SR-08: reuse same-email session on retry after failed submitPartnerKyc) ──
+      let uid;
+      if (auth.currentUser && auth.currentUser.email && auth.currentUser.email.toLowerCase() === email.toLowerCase()) {
+        setStatus('Resuming your application…');
+        uid = auth.currentUser.uid;
+      } else {
+        setStatus('Creating your account…');
+        const cred = await auth.createUserWithEmailAndPassword(email, password);
+        uid = cred.user.uid;
+      }
 
       // ── 2. Upload documents to Firebase Storage ────
       const docMap = {};
@@ -1119,22 +1135,16 @@ async function submitRegistration() {
       setStatus('Uploading profile photo…');
       await uploadDoc('fileProfile',   'profile-photo');
 
-      // ── 3. Build Firestore document ────────────────
-      const now       = firebase.firestore.FieldValue.serverTimestamp();
-      const bizType   = document.getElementById('bizType').value;
-      const vType     = document.getElementById('vehicleType').value;
-      const aadRaw    = document.getElementById('kycAadhaar').value.replace(/\s/g,'');
-      const panVal    = document.getElementById('kycPan').value.trim().toUpperCase();
-      const partnerDoc = {
-        uid,
-        email,
-        role:               'partner',
-        verificationStatus: 'pending',
+      // ── 3. Submit via server-side callable (B-11 strict KYC/bank isolation) ────
+      // Raw KYC/bank/DOB/document paths are stored ONLY in partnerPrivate/{uid}
+      // by submitPartnerKyc; partners/{uid} receives public profile + masked flags only.
+      const bizType = document.getElementById('bizType').value;
+      const vType   = document.getElementById('vehicleType').value;
+      const aadRaw  = document.getElementById('kycAadhaar').value.replace(/\s/g,'');
+      const panVal  = document.getElementById('kycPan').value.trim().toUpperCase();
+      const kycPayload = {
         agreementAccepted:  true,
         agreementVersion:   '2026-10',
-        agreementAcceptedAt: now,
-        createdAt:          now,
-        updatedAt:          now,
         // Business
         businessName:       document.getElementById('bizName').value.trim(),
         businessType:       bizType,
@@ -1156,58 +1166,33 @@ async function submitRegistration() {
         vehicleYear:        document.getElementById('vehicleYear').value,
         vehicleCount:       document.getElementById('vehicleCount').value,
         vehicleRegNo:       document.getElementById('vehicleRegNo').value.trim().toUpperCase(),
-        // KYC
-        aadhaarLast4:       aadRaw.slice(-4),   // full Aadhaar number is never stored (privacy); the card image is in KYC docs
+        // KYC (full Aadhaar number is never sent or stored — last 4 digits only)
+        aadhaarLast4:       aadRaw.slice(-4),
         partnerCategory:    window.PZ_PARTNER_TYPE || 'movers',
         serviceDetails:     (window.pzCollectServiceDetails ? window.pzCollectServiceDetails() : {}),
         skills:             Array.prototype.map.call(document.querySelectorAll('input[name="skills"]:checked'), function (c) { return c.value; }),
         panNumber:          panVal,
-        // Bank
-        bankName:           document.getElementById('bankName').value.trim(),
-        bankAccountName:    document.getElementById('bankAccountName').value.trim(),
-        bankAccountNumber:  document.getElementById('bankAccountNo').value.trim(),
-        bankIfsc:           document.getElementById('bankIfsc').value.trim().toUpperCase(),
-        bankUpi:            document.getElementById('bankUpi').value.trim(),
-        // Documents (Storage URLs)
-        documents: {
-          aadhaar:         docMap['fileAadhaar']   || null,
-          pan:             docMap['filePan']        || null,
-          vehicleRc:       docMap['fileRC']         || null,
-          insurance:       docMap['fileInsurance']  || null,
-          profilePhoto:    docMap['fileProfile']    || null
+        // Bank (routed exclusively to partnerPrivate/{uid} by server callable)
+        bankDetails: {
+          bankName:          document.getElementById('bankName').value.trim(),
+          accountHolderName: document.getElementById('bankAccountName').value.trim(),
+          accountNumber:     document.getElementById('bankAccountNo').value.trim(),
+          ifsc:              document.getElementById('bankIfsc').value.trim().toUpperCase(),
+          upiId:             document.getElementById('bankUpi').value.trim()
         },
-        // Wallet seed
-        walletBalance:      0,
-        pendingEarnings:    0,
-        totalEarnings:      0,
-        // Ratings seed
-        averageRating:      0,
-        totalRatings:       0,
-        // Status flags
-        isOnline:           false,
-        isActive:           false,
-        tncAcceptedAt:      now
+        // Document Storage paths (validated server-side to caller-owned prefix)
+        documents: {
+          aadhaar:      docMap['fileAadhaar']   || null,
+          pan:          docMap['filePan']       || null,
+          vehicleRc:    docMap['fileRC']        || null,
+          insurance:    docMap['fileInsurance'] || null,
+          profilePhoto: docMap['fileProfile']   || null
+        }
       };
 
-      setStatus('Saving your application…');
-      // Write to partners collection
-      await db.collection('partners').doc(uid).set(partnerDoc);
-      // Write a separate application record for admin review
-      await db.collection('partnerApplications').doc(uid).set({
-        uid,
-        email,
-        businessName:   partnerDoc.businessName,
-        businessType:   partnerDoc.businessType,
-        ownerName:      partnerDoc.ownerName,
-        ownerPhone:     partnerDoc.ownerPhone,
-        vehicleType:    partnerDoc.vehicleType,
-        vehicleRegNo:   partnerDoc.vehicleRegNo,
-        serviceAreas:   partnerDoc.serviceAreas,
-        status:         'pending',
-        appliedAt:      now,
-        documents:      partnerDoc.documents,
-        adminNotes:     ''
-      });
+      setStatus('Saving your application securely…');
+      const fns = window._firebase.functions || firebase.app().functions('asia-south1');
+      await fns.httpsCallable('submitPartnerKyc')(kycPayload);
 
       setStatus('Done! Redirecting…');
       // Redirect to success page
