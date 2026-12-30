@@ -25,23 +25,26 @@ class BalancePayError extends Error {
   constructor(code, message) { super(message); this.code = code; this.publicMessage = message; }
 }
 
+const crypto = require("crypto");
+const LOCK_LEASE_MS = 60 * 1000;
 const { resolveCallerIdentity } = require("./auth-rbac");
+
+function computeBalanceLockHash(uid, bookingId, due) {
+  return crypto.createHash("sha256").update(JSON.stringify({ flow: "balance", uid, bookingId, due })).digest("hex");
+}
 
 async function handleCreateBalanceOrder(data, context, deps) {
   const uid = context && context.auth && context.auth.uid;
   if (!uid) throw new BalancePayError("unauthenticated", "Please sign in to pay.");
   const identity = await resolveCallerIdentity(deps.db, context);
   if (identity.suspended) throw new BalancePayError("permission-denied", "Your account is suspended. Contact support.");
+  if (typeof deps.rateLimit === "function") {
+    const rl = await deps.rateLimit(uid, context, "createBalanceOrder");
+    if (rl && rl.ok === false) throw new BalancePayError("resource-exhausted", "Too many payment attempts. Please wait a few minutes.");
+  }
   const bookingId = data && data.bookingId;
   if (typeof bookingId !== "string" || !/^[A-Za-z0-9_-]{6,128}$/.test(bookingId)) throw new BalancePayError("invalid-argument", "Invalid booking.");
   const reqId = (data && typeof data.requestId === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(data.requestId)) ? data.requestId : null;
-  if (reqId) {
-    const lockSnap = await deps.db.collection("balanceOrderLocks").doc(`${uid}_${bookingId}_${reqId}`).get();
-    if (lockSnap.exists && (lockSnap.data() || {}).orderId) {
-      const ld = lockSnap.data();
-      return { orderId: ld.orderId, amount: ld.amountPaise, currency: "INR", keyId: deps.keyId, bookingRef: ld.bookingRef || null, duplicate: true };
-    }
-  }
   const snap = await deps.db.collection("bookings").doc(bookingId).get();
   if (!snap.exists) throw new BalancePayError("not-found", "Booking not found.");
   const b = snap.data() || {};
@@ -51,17 +54,62 @@ async function handleCreateBalanceOrder(data, context, deps) {
   const due = Number(b.balanceDue);
   if (!Number.isInteger(due) || due <= 0) throw new BalancePayError("failed-precondition", "Nothing is due on this booking.");
   if (due > 500000) throw new BalancePayError("failed-precondition", "Please contact us to pay this balance.");
-  const order = await deps.createOrder({
-    amount: due * 100, currency: "INR",
-    receipt: ("bal_" + bookingId).slice(0, 40),
-    notes: { flow: "balance", bookingId },
-  });
-  if (!order || !ORDER_RE.test(order.id) || Number(order.amount) !== due * 100) throw new BalancePayError("internal", "Couldn't start the payment. Please try again.");
-  await deps.db.collection(COLL).doc(order.id).set({ bookingId, uid, amount: due, requestId: reqId, status: "created", createdAt: deps.now() });
-  if (reqId) {
-    await deps.db.collection("balanceOrderLocks").doc(`${uid}_${bookingId}_${reqId}`).set({
-      orderId: order.id, amountPaise: due * 100, bookingRef: b.bookingRef || null, createdAt: deps.now()
+
+  const nowMs = deps.now();
+  const lockRef = reqId ? deps.db.collection("balanceOrderLocks").doc(`${uid}_${bookingId}_${reqId}`) : null;
+  const payloadHash = reqId ? computeBalanceLockHash(uid, bookingId, due) : null;
+  let acquiredLock = false;
+  if (lockRef) {
+    if (typeof deps.db.runTransaction === "function") {
+      const lockOutcome = await deps.db.runTransaction(async (tx) => {
+        const ls = await tx.get(lockRef);
+        if (ls.exists) {
+          const ld = ls.data() || {};
+          if (ld.payloadHash && ld.payloadHash !== payloadHash) return { state: "conflict" };
+          if (ld.orderId) return { state: "existing", ld };
+          if (ld.status === "creating" && Number(ld.leaseExpiresAtMs || 0) > nowMs) return { state: "in_progress" };
+        }
+        tx.set(lockRef, { uid, bookingId, requestId: reqId, payloadHash, status: "creating", leaseExpiresAtMs: nowMs + LOCK_LEASE_MS, createdAt: nowMs });
+        return { state: "acquired" };
+      });
+      if (lockOutcome.state === "conflict") throw new BalancePayError("failed-precondition", "This payment request was already used for a different amount. Please refresh and try again.");
+      if (lockOutcome.state === "in_progress") throw new BalancePayError("aborted", "Payment order creation is already in progress. Please wait a moment.");
+      if (lockOutcome.state === "existing") {
+        const ld = lockOutcome.ld;
+        return { orderId: ld.orderId, amount: ld.amountPaise, currency: "INR", keyId: deps.keyId, bookingRef: ld.bookingRef || null, duplicate: true };
+      }
+      acquiredLock = true;
+    } else {
+      const lockSnap = await lockRef.get();
+      if (lockSnap.exists && (lockSnap.data() || {}).orderId) {
+        const ld = lockSnap.data();
+        if (ld.payloadHash && ld.payloadHash !== payloadHash) throw new BalancePayError("failed-precondition", "This payment request was already used for a different amount. Please refresh and try again.");
+        return { orderId: ld.orderId, amount: ld.amountPaise, currency: "INR", keyId: deps.keyId, bookingRef: ld.bookingRef || null, duplicate: true };
+      }
+    }
+  }
+
+  let order;
+  try {
+    order = await deps.createOrder({
+      amount: due * 100, currency: "INR",
+      receipt: ("bal_" + bookingId).slice(0, 40),
+      notes: { flow: "balance", bookingId },
     });
+    if (!order || !ORDER_RE.test(order.id) || Number(order.amount) !== due * 100) throw new BalancePayError("internal", "Couldn't start the payment. Please try again.");
+    await deps.db.collection(COLL).doc(order.id).set({ bookingId, uid, amount: due, requestId: reqId, status: "created", createdAt: nowMs });
+    if (lockRef) {
+      await lockRef.set({
+        uid, bookingId, requestId: reqId, payloadHash, status: "created",
+        orderId: order.id, amountPaise: due * 100, bookingRef: b.bookingRef || null, createdAt: nowMs
+      });
+    }
+    acquiredLock = false;
+  } catch (err) {
+    if (acquiredLock && lockRef) {
+      await lockRef.set({ status: "failed", leaseExpiresAtMs: 0, updatedAt: nowMs }, { merge: true }).catch(() => {});
+    }
+    throw err;
   }
   (deps.logger || console).info("balance_order_created", { bookingId, amount: due });
   return { orderId: order.id, amount: due * 100, currency: "INR", keyId: deps.keyId, bookingRef: b.bookingRef || null };
@@ -85,6 +133,8 @@ async function applyBalancePayment(deps, orderId, pay) {
     if (c.exists) return { result: "already" };
     const bd = b.data() || {};
     if (bd.paymentStatus === "refunded" || bd.status === "cancelled") {
+      tx.update(oRef, { status: "needs_review", paymentId: pay.id, paidAt: deps.now(), reviewReason: "refunded_or_cancelled_booking" });
+      tx.update(bRef, { needsRefundReview: true, reviewReason: "balance_payment_on_refunded_or_cancelled" });
       return { result: "refunded_or_cancelled" };
     }
     const due = Math.max(0, Number(bd.balanceDue) || 0);
@@ -107,7 +157,9 @@ async function applyBalancePayment(deps, orderId, pay) {
         method: "razorpay_balance",
         division: bd.division || "logistics"
       }, deps.now());
-    } catch (err) {}
+    } catch (err) {
+      (deps.logger || console).warn("balance_payment_outbox_emit_failed", { orderId, paymentId: pay.id, error: err && err.message });
+    }
 
     tx.update(oRef, { status: "paid", paymentId: pay.id, paidAt: deps.now() });
     tx.set(cRef, { amount: od.amount, method: "online", paymentId: pay.id, orderId, by: od.uid, byRole: "customer", at: deps.now(), balanceBefore: due, balanceAfter: balanceDue, overpaid: over });
@@ -122,6 +174,12 @@ async function applyBalancePayment(deps, orderId, pay) {
 async function handleVerifyBalancePayment(data, context, deps) {
   const uid = context && context.auth && context.auth.uid;
   if (!uid) throw new BalancePayError("unauthenticated", "Please sign in.");
+  const identity = await resolveCallerIdentity(deps.db, context);
+  if (identity.suspended) throw new BalancePayError("permission-denied", "Your account is suspended. Contact support.");
+  if (typeof deps.rateLimit === "function") {
+    const rl = await deps.rateLimit(uid, context, "verifyBalancePayment");
+    if (rl && rl.ok === false) throw new BalancePayError("resource-exhausted", "Too many verification attempts. Please wait a moment.");
+  }
   const { orderId, paymentId, signature } = data || {};
   if (!ORDER_RE.test(String(orderId)) || !PAY_RE.test(String(paymentId)) || !SIG_RE.test(String(signature))) throw new BalancePayError("invalid-argument", "Invalid payment details.");
   if (!deps.signatureMatches(orderId, paymentId, signature, deps.keySecret)) throw new BalancePayError("permission-denied", "Payment could not be verified.");

@@ -2,7 +2,7 @@
  * PackZen Assistant conversational & photo-quote AI layer (Google Gemini API).
  *
  * Strictly grounded: system instructions supply PackZen's verified contact
- * info, fixed catalog prices, moving price ranges, and 15% advance policy.
+ * info, fixed catalog prices, moving price ranges, and 10% advance policy.
  * Tool handlers validate inputs and enforce customer auth boundaries.
  * Live Gemini API calls stay FAIL-CLOSED until explicitly enabled
  * (`deps.enabled === true` and non-empty `deps.apiKey`), so deterministic
@@ -23,10 +23,10 @@ const LANG_NAME = {
 
 const MOVING_RANGES = {
   mini: "Mini move (up to 5 items, <=10 km, no packing): ₹1,499 fixed.",
-  "1rk": "1 RK local shift in Bangalore: ₹2,150–₹3,500 (typically ~₹2,500+ depending on distance and floors).",
+  "1rk": "1 RK local shift in Bangalore: ₹2,150–₹3,900 depending on distance, floors, and packing add-ons.",
   "1bhk": "1 BHK local shift in Bangalore: ₹4,200–₹6,500 depending on distance, floors, and packing add-ons.",
-  "2bhk": "2 BHK local shift in Bangalore: ₹8,000–₹14,000 depending on distance, floors, and packing add-ons.",
-  "3bhk": "3 BHK / Villa shift in Bangalore: ₹14,000–₹24,000+ depending on inventory, distance, and crew size.",
+  "2bhk": "2 BHK local shift in Bangalore: ₹6,500–₹9,500 depending on distance, floors, and packing add-ons.",
+  "3bhk": "3 BHK local shift in Bangalore: ₹9,100–₹13,000+ depending on inventory, distance, and crew size.",
 };
 
 const TOOLS = [
@@ -132,13 +132,18 @@ function systemPrompt(catalog, lang, pricing) {
 
   const kb = require("./assistant-kb");
   const live = pricing ? kb.resolveLivePricing({ pricing, catalog }) : null;
-  const advPct = (pricing && pricing.payment && Number(pricing.payment.advancePercent)) || 15;
+  const advPct = (pricing && pricing.payment && Number(pricing.payment.advancePercent)) || 10;
   const fullDisc = (pricing && pricing.payment && Number.isFinite(Number(pricing.payment.fullPaymentDiscount)))
     ? Number(pricing.payment.fullPaymentDiscount) : 200;
   const miniPx = live ? live.miniMovePrice : 1499;
   const rkFrom = live ? live.moves["1rk"].from : 2150;
+  const rkTo = live ? live.moves["1rk"].to : 3900;
   const bhk1From = live ? live.moves["1bhk"].from : 4200;
   const bhk1To = live ? live.moves["1bhk"].to : 6500;
+  const bhk2From = live && live.moves["2bhk"] ? live.moves["2bhk"].from : 6500;
+  const bhk2To = live && live.moves["2bhk"] ? live.moves["2bhk"].to : 9500;
+  const bhk3From = live && live.moves["3bhk"] ? live.moves["3bhk"].from : 9100;
+  const bhk3To = live && live.moves["3bhk"] ? live.moves["3bhk"].to : 13000;
   const dig = live ? live.digital : { starter: 7999, business: 14999, ecommerce: 29999, carePlanMonthly: 999 };
   const pk = live ? live.packing : { upTo5Single: 1200, upTo5Multi: 1800, upTo10Single: 2400, upTo10Multi: 3600, cartonBox: 60, cartonDimensions: "1.5 × 2 ft" };
   const inr = (n) => "₹" + Number(n).toLocaleString("en-IN");
@@ -150,7 +155,7 @@ function systemPrompt(catalog, lang, pricing) {
     "",
     "Verified PackZen facts:",
     "- Support phone / WhatsApp: +91 99450 95453 (9945095453), 8 AM – 9 PM daily · Website: https://packzenblr.in",
-    `- Moving price guide: Mini move ${inr(miniPx)}; 1 RK: ${inr(rkFrom)}–₹3,500; 1 BHK: ${inr(bhk1From)}–${inr(bhk1To)}; 2 BHK: ₹8,000–₹14,000; 3 BHK: ₹14,000–₹24,000+`,
+    `- Moving price guide: Mini move ${inr(miniPx)}; 1 RK: ${inr(rkFrom)}–${inr(rkTo)}; 1 BHK: ${inr(bhk1From)}–${inr(bhk1To)}; 2 BHK: ${inr(bhk2From)}–${inr(bhk2To)}; 3 BHK: ${inr(bhk3From)}–${inr(bhk3To)}+`,
     `- Confirmed Packing Packages (no 30 kg weight limit): 1–5 items ${inr(pk.upTo5Single)} Single-Layer (stretch film) / ${inr(pk.upTo5Multi)} Multi-Layer (foam or bubble + stretch film); 6–10 items ${inr(pk.upTo10Single)} Single-Layer / ${inr(pk.upTo10Multi)} Multi-Layer; Regular cartons (${pk.cartonDimensions}): ${inr(pk.cartonBox)}/box additional; >10 items or unusually heavy/fragile items require manual quote.`,
     `- PackZen Digital websites: Starter ${inr(dig.starter)}, Business ${inr(dig.business)}, Advanced/E-commerce from ${inr(dig.ecommerce)}, Care Plan ${inr(dig.carePlanMonthly)}/month`,
     `- Payment options: ${advPct}% token advance online, full online pay (${inr(fullDisc)} discount), or Pay After Service where eligible.`,

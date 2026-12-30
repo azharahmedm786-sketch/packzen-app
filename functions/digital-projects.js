@@ -55,6 +55,12 @@ function cleanEmail(email) {
   return emailRegex.test(trimmed) ? trimmed.slice(0, 120) : "";
 }
 
+function sanitizeUrl(url, maxLen = 500) {
+  const s = sanitizeString(url, maxLen);
+  if (!s) return "";
+  return /^https?:\/\/[^\s]+$/i.test(s) ? s : "";
+}
+
 function sanitizeString(str, maxLen = 200) {
   if (str === null || str === undefined) return "";
   return String(str).replace(/[<>]/g, "").trim().slice(0, maxLen);
@@ -126,9 +132,9 @@ function validateProjectInput(data) {
   }
 
   const deliveryLinks = {
-    staging: sanitizeString(data.deliveryLinks && data.deliveryLinks.staging, 500),
-    live: sanitizeString(data.deliveryLinks && data.deliveryLinks.live, 500),
-    figma: sanitizeString(data.deliveryLinks && data.deliveryLinks.figma, 500)
+    staging: sanitizeUrl(data.deliveryLinks && data.deliveryLinks.staging, 500),
+    live: sanitizeUrl(data.deliveryLinks && data.deliveryLinks.live, 500),
+    figma: sanitizeUrl(data.deliveryLinks && data.deliveryLinks.figma, 500)
   };
 
   return {
@@ -157,7 +163,7 @@ function validateProjectInput(data) {
  * Creates a PackZen Digital project and enqueues project.created atomically.
  */
 async function createDigitalProject(db, data, context, options = {}) {
-  const isAdmin = await isCallerAdmin(null, context);
+  const isAdmin = await isCallerAdmin(db, context);
   if (!isAdmin) {
     throw new Error("PERMISSION_DENIED: Verified owner authorization required to create digital projects");
   }
@@ -256,6 +262,8 @@ async function createDigitalProject(db, data, context, options = {}) {
         refId: projectId,
         division: "digital",
         type: "collection",
+        direction: "inflow",
+        category: "collection",
         subcat: "advance",
         desc: `Advance for ${validated.businessName}`,
         amount: validated.advancePaid,
@@ -277,7 +285,7 @@ async function createDigitalProject(db, data, context, options = {}) {
  * Updates a specific milestone within a Digital project and enqueues project.milestone_updated atomically.
  */
 async function updateDigitalProjectMilestone(db, data, context, options = {}) {
-  const isAdmin = await isCallerAdmin(null, context);
+  const isAdmin = await isCallerAdmin(db, context);
   if (!isAdmin) {
     throw new Error("PERMISSION_DENIED: Verified owner authorization required to update project milestones");
   }
@@ -390,7 +398,7 @@ async function updateDigitalProjectMilestone(db, data, context, options = {}) {
  * Updates general project attributes (status, deliveryLinks, carePlan, additional payment) atomically.
  */
 async function updateDigitalProject(db, data, context, options = {}) {
-  const isAdmin = await isCallerAdmin(null, context);
+  const isAdmin = await isCallerAdmin(db, context);
   if (!isAdmin) {
     throw new Error("PERMISSION_DENIED: Verified owner authorization required to update digital projects");
   }
@@ -448,9 +456,9 @@ async function updateDigitalProject(db, data, context, options = {}) {
 
     if (data.deliveryLinks && typeof data.deliveryLinks === "object") {
       update.deliveryLinks = {
-        staging: sanitizeString(data.deliveryLinks.staging, 500) || (current.deliveryLinks && current.deliveryLinks.staging) || "",
-        live: sanitizeString(data.deliveryLinks.live, 500) || (current.deliveryLinks && current.deliveryLinks.live) || "",
-        figma: sanitizeString(data.deliveryLinks.figma, 500) || (current.deliveryLinks && current.deliveryLinks.figma) || ""
+        staging: sanitizeUrl(data.deliveryLinks.staging, 500) || (current.deliveryLinks && current.deliveryLinks.staging) || "",
+        live: sanitizeUrl(data.deliveryLinks.live, 500) || (current.deliveryLinks && current.deliveryLinks.live) || "",
+        figma: sanitizeUrl(data.deliveryLinks.figma, 500) || (current.deliveryLinks && current.deliveryLinks.figma) || ""
       };
     }
 
@@ -510,7 +518,9 @@ async function updateDigitalProject(db, data, context, options = {}) {
           division: "digital",
           source: "digital.updateProject"
         }, nowMs, { channel: "email" });
-      } catch (e) {}
+      } catch (e) {
+        console.warn("[digital-projects] payment.received outbox emit failed:", e && e.message);
+      }
 
       ledgerWrite = {
         ref: ledgerRef,
@@ -563,8 +573,30 @@ async function getCustomerDigitalProjects(db, data = {}, context = {}) {
     userPhone = cleanPhone(identity.userData.phone || "");
   }
 
-  const snap = await db.collection("projects").limit(200).get();
-  const docs = snap && snap.docs ? snap.docs : [];
+  const col = db.collection("projects");
+  const seen = new Map();
+  const collectSnap = (snap) => {
+    const list = snap && snap.docs ? snap.docs : [];
+    for (const d of list) {
+      if (d && d.id && !seen.has(d.id)) seen.set(d.id, d);
+    }
+  };
+  if (typeof col.where === "function") {
+    const queries = [col.where("clientUid", "==", uid).limit(50).get()];
+    if (verifiedEmail) {
+      queries.push(col.where("email", "==", verifiedEmail).limit(50).get());
+      queries.push(col.where("clientEmail", "==", verifiedEmail).limit(50).get());
+    }
+    if (userPhone) {
+      queries.push(col.where("phone", "==", userPhone).limit(50).get());
+      queries.push(col.where("clientPhone", "==", userPhone).limit(50).get());
+    }
+    const snaps = await Promise.all(queries);
+    snaps.forEach(collectSnap);
+  } else {
+    collectSnap(await col.limit(200).get());
+  }
+  const docs = Array.from(seen.values());
   const projects = [];
 
   for (const d of docs) {

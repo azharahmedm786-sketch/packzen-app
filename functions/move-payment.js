@@ -70,7 +70,7 @@ function expectedSignature(orderId, paymentId, secret) {
 function signatureMatches(orderId, paymentId, signature, secret) {
   if (!secret || typeof signature !== "string") return false;
   const a = Buffer.from(expectedSignature(orderId, paymentId, secret), "utf8");
-  const b = Buffer.from(signature, "utf8");
+  const b = Buffer.from(signature.trim().toLowerCase(), "utf8");
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
 }
@@ -140,6 +140,8 @@ function computeAmounts(quote, paymentType, bounds) {
   else throw new PaymentError(400, "invalid_payment_type", MSG.input, "bad paymentType");
   payNow = Math.round(payNow);
   if (!Number.isFinite(grandTotal) || grandTotal <= 0) throw new PaymentError(400, "invalid_quote", MSG.quote, "non-positive grandTotal");
+  // Never charge more than the booking's grandTotal even if an admin misconfigures paymentBounds floors.
+  payNow = Math.min(grandTotal, payNow);
   if (!Number.isFinite(payNow) || payNow <= 0 || payNow > maxOnline) throw new PaymentError(400, "invalid_amount", MSG.quote, "payNow out of range");
   return { grandTotal, payNow };
 }
@@ -178,9 +180,25 @@ function respondError(err, logger, event, ctx) {
            normalize(quoteInput) → sanitized input, createOrder({amount,currency,receipt,notes}),
            db, serverTimestamp(), now(), logger }
    ═══════════════════════════════════════════════════════════════ */
+const LOCK_LEASE_MS = 60 * 1000;
+
+function computeMoveLockHash(uid, paymentType, grandTotal, payNow, details, quoteInput) {
+  return crypto.createHash("sha256").update(JSON.stringify({
+    flow: "move",
+    uid,
+    paymentType,
+    grandTotal,
+    payNow,
+    details,
+    quoteInput,
+  })).digest("hex");
+}
+
 async function handleCreateOrder(req, deps) {
   const logger = deps.logger || console;
   let ctx = {};
+  let lockRef = null;
+  let acquiredLock = false;
   try {
     const user = await authenticate(req, deps.verifyIdToken);
     ctx = { uid: user.uid };
@@ -206,27 +224,6 @@ async function handleCreateOrder(req, deps) {
     if (!body.quoteInput || typeof body.quoteInput !== "object" || Array.isArray(body.quoteInput)) throw new PaymentError(400, "invalid_input", MSG.input, "quoteInput");
     const requestId = typeof body.requestId === "string" && RE.requestId.test(body.requestId) ? body.requestId : null;
     if (!requestId) throw new PaymentError(400, "invalid_input", MSG.input, "requestId");
-
-    // Atomic/idempotent requestId lock: prevent double-click races from creating two Razorpay orders.
-    const lockRef = deps.db.collection("paymentOrderLocks").doc(`${user.uid}_${requestId}`);
-    const existingLock = await lockRef.get();
-    if (existingLock.exists && (existingLock.data() || {}).orderId) {
-      const ld = existingLock.data();
-      return {
-        status: 200,
-        body: {
-          success: true,
-          duplicate: true,
-          orderId: ld.orderId,
-          amount: ld.amountPaise,
-          currency: ld.currency || CURRENCY,
-          paymentType: ld.paymentType || paymentType,
-          payNow: ld.payNow,
-          grandTotal: ld.grandTotal,
-          serverCalculatedTotal: ld.payNow,
-        },
-      };
-    }
 
     const details = {
       customerName: cleanString(body.customerName, 80),
@@ -257,6 +254,77 @@ async function handleCreateOrder(req, deps) {
     const normalizedInput = deps.normalize ? await Promise.resolve(deps.normalize(quoteInput)) : quoteInput;
 
     const nowMs = deps.now();
+    const payloadHash = computeMoveLockHash(user.uid, paymentType, grandTotal, payNow, details, normalizedInput);
+    // Atomic/idempotent requestId lock: prevent double-click races from creating two Razorpay orders,
+    // and reject reusing a requestId for a materially different booking/quote/paymentType.
+    lockRef = deps.db.collection("paymentOrderLocks").doc(`${user.uid}_${requestId}`);
+    if (typeof deps.db.runTransaction === "function") {
+      const lockOutcome = await deps.db.runTransaction(async (tx) => {
+        const snap = await tx.get(lockRef);
+        if (snap.exists) {
+          const ld = snap.data() || {};
+          if (ld.payloadHash && ld.payloadHash !== payloadHash) return { state: "conflict" };
+          if (ld.orderId) return { state: "existing", ld };
+          if (ld.status === "creating" && Number(ld.leaseExpiresAtMs || 0) > nowMs) return { state: "in_progress" };
+        }
+        tx.set(lockRef, {
+          uid: user.uid,
+          requestId,
+          payloadHash,
+          status: "creating",
+          leaseExpiresAtMs: nowMs + LOCK_LEASE_MS,
+          createdAt: deps.serverTimestamp(),
+        });
+        return { state: "acquired" };
+      });
+      if (lockOutcome.state === "conflict") {
+        throw new PaymentError(409, "idempotency_conflict", "This payment request was already used for a different quote. Please retry.", "payloadHash mismatch");
+      }
+      if (lockOutcome.state === "in_progress") {
+        throw new PaymentError(409, "order_in_progress", "Payment order creation is already in progress. Please wait a moment.", "lock lease active");
+      }
+      if (lockOutcome.state === "existing") {
+        const ld = lockOutcome.ld;
+        return {
+          status: 200,
+          body: {
+            success: true,
+            duplicate: true,
+            orderId: ld.orderId,
+            amount: ld.amountPaise,
+            currency: ld.currency || CURRENCY,
+            paymentType: ld.paymentType || paymentType,
+            payNow: ld.payNow,
+            grandTotal: ld.grandTotal,
+            serverCalculatedTotal: ld.payNow,
+          },
+        };
+      }
+      acquiredLock = true;
+    } else {
+      const existingLock = await lockRef.get();
+      if (existingLock.exists && (existingLock.data() || {}).orderId) {
+        const ld = existingLock.data();
+        if (ld.payloadHash && ld.payloadHash !== payloadHash) {
+          throw new PaymentError(409, "idempotency_conflict", "This payment request was already used for a different quote. Please retry.", "payloadHash mismatch");
+        }
+        return {
+          status: 200,
+          body: {
+            success: true,
+            duplicate: true,
+            orderId: ld.orderId,
+            amount: ld.amountPaise,
+            currency: ld.currency || CURRENCY,
+            paymentType: ld.paymentType || paymentType,
+            payNow: ld.payNow,
+            grandTotal: ld.grandTotal,
+            serverCalculatedTotal: ld.payNow,
+          },
+        };
+      }
+    }
+
     const order = await deps.createOrder({
       amount: payNow * 100,
       currency: CURRENCY,
@@ -268,6 +336,10 @@ async function handleCreateOrder(req, deps) {
     }
     ctx.orderId = order.id;
 
+    const rawPartnerRef = String(
+      body.partnerRef || body.partnerId ||
+      (body.details && (body.details.partnerRef || body.details.partnerId || body.details.referralCode)) || ""
+    ).trim().slice(0, 64);
     await deps.db.collection(PENDING_COLLECTION).doc(order.id).set({
       uid: user.uid,
       email: user.email,
@@ -287,6 +359,7 @@ async function handleCreateOrder(req, deps) {
       pickup: details.pickup,
       drop: details.drop,
       date: details.date,
+      partnerRef: rawPartnerRef || null,
       details: sanitizeDetails(body.details),
       status: "created",
       createdAt: deps.serverTimestamp(),
@@ -295,6 +368,8 @@ async function handleCreateOrder(req, deps) {
     await lockRef.set({
       uid: user.uid,
       requestId,
+      payloadHash,
+      status: "created",
       orderId: order.id,
       amountPaise: order.amount,
       currency: order.currency,
@@ -303,6 +378,7 @@ async function handleCreateOrder(req, deps) {
       grandTotal,
       createdAt: deps.serverTimestamp(),
     });
+    acquiredLock = false;
 
     logger.info("move_order_created", { uid: user.uid, orderId: order.id, paymentType, payNow, grandTotal });
     return {
@@ -319,6 +395,9 @@ async function handleCreateOrder(req, deps) {
       },
     };
   } catch (err) {
+    if (acquiredLock && lockRef) {
+      await lockRef.set({ status: "failed", leaseExpiresAtMs: 0, updatedAt: deps.serverTimestamp() }, { merge: true }).catch(() => {});
+    }
     if (!(err instanceof PaymentError) && deps.recordFailure) await deps.recordFailure("createRazorpayOrder", "server_error");
     return respondError(err, logger, "move_order", ctx);
   }
@@ -387,9 +466,14 @@ function buildParcelBooking(p, { orderId, paymentId, amountPaise, via, serverTim
 
 function buildServiceBooking(p, { orderId, paymentId, amountPaise, via, serverTimestamp }) {
   const d = p.details || {};
+  const lines = Array.isArray(p.lines) ? p.lines : [];
+  const isPackingCatalog = lines.length > 0 && lines.every((l) =>
+    l.categoryId === "packing" || (typeof l.id === "string" && (l.id.startsWith("pack-") || l.id === "carton-box"))
+  );
   const money = bookingMoney({ grandTotal: p.grandTotal, paid: amountPaise / 100, paymentType: "full" });
   return Object.assign({
     bookingType: "service",
+    division: p.division || (isPackingCatalog ? "logistics" : "home_services"),
     bookingRef: bookingRefFromOrder(orderId),
     requestId: p.requestId || null,
     customerUid: p.uid,
@@ -403,7 +487,10 @@ function buildServiceBooking(p, { orderId, paymentId, amountPaise, via, serverTi
     shiftTimeLabel: d.timeSlotLabel || "",
     moveType: "service",
     remarks: d.notes || "",
-    items: Array.isArray(p.lines) ? p.lines : [],
+    applianceType: p.applianceType || d.applianceType || "",
+    applianceModel: p.applianceModel || d.applianceModel || "",
+    issueSummary: p.issueSummary || d.issueSummary || "",
+    items: lines,
     originalTotal: Number(p.originalTotal || p.grandTotal) || 0,
     promoCode: p.promoCode || null,
     promoDiscount: Number(p.promoDiscount) || 0,
@@ -469,7 +556,9 @@ async function finalizeCapture(deps, { orderId, paymentId, amountPaise, expected
               division: "parcel"
             }, nowMs)
           );
-        } catch (err) {}
+        } catch (err) {
+          (deps.logger || console).warn("move_payment_parcel_event_build_failed", { orderId, error: err && err.message });
+        }
       } else if (p.flow === "service") {
         booking = buildServiceBooking(p, { orderId, paymentId, amountPaise, via, serverTimestamp: deps.serverTimestamp });
         try {
@@ -483,7 +572,7 @@ async function finalizeCapture(deps, { orderId, paymentId, amountPaise, expected
               customerEmail: booking.email || "",
               amount: amountPaise / 100,
               method: "razorpay_catalog",
-              division: "home_services"
+              division: booking.division || "home_services"
             }, nowMs),
             producers.buildHomeServiceRequestedEvent(orderId, {
               service: "home_services",
@@ -494,7 +583,9 @@ async function finalizeCapture(deps, { orderId, paymentId, amountPaise, expected
               date: booking.date
             }, nowMs, { source: "move-payment.finalizeCapture" })
           );
-        } catch (err) {}
+        } catch (err) {
+          (deps.logger || console).warn("move_payment_service_event_build_failed", { orderId, error: err && err.message });
+        }
       } else {
         const money = bookingMoney({ grandTotal: p.grandTotal, paid: amountPaise / 100, paymentType: p.paymentType });
         const qi = p.quoteInput || {};
@@ -547,7 +638,32 @@ async function finalizeCapture(deps, { orderId, paymentId, amountPaise, expected
               division: "logistics"
             }, nowMs)
           );
-        } catch (err) {}
+        } catch (err) {
+          (deps.logger || console).warn("move_payment_event_build_failed", { orderId, error: err && err.message });
+        }
+      }
+
+      // Partner attribution (read-before-write; skip self-referral).
+      const rawPartnerRef = p.partnerRef || (p.details && (p.details.partnerRef || p.details.partnerId || p.details.referralCode)) || "";
+      if (rawPartnerRef && p.flow !== "parcel") {
+        try {
+          const partnerMgmt = require("./partner-management");
+          const pAttr = await partnerMgmt.readPartnerAttributionTx(tx, db, { referralCode: rawPartnerRef, partnerId: rawPartnerRef });
+          if (pAttr && pAttr.partnerUid !== p.uid) {
+            const cCalc = partnerMgmt.calculateCommissionFromRule(pAttr.commissionConfig, {
+              division: booking.division || "logistics",
+              serviceType: booking.moveType || (p.flow === "service" ? "service" : "house_shifting"),
+              finalAgreedAmount: Number(booking.total) || 0,
+            });
+            Object.assign(booking, {
+              partnerDocId: pAttr.partnerDocId, partnerUid: pAttr.partnerUid, partnerId: pAttr.partnerId,
+              partnerName: pAttr.partnerName, referralCode: pAttr.referralCode, attributionSource: "partner_booking",
+              commissionRuleSnapshot: cCalc, commissionAmount: cCalc.commissionAmount, commissionStatus: "pending",
+            });
+          }
+        } catch (attrErr) {
+          (deps.logger || console).warn("move_payment_partner_attr_failed", { orderId, error: attrErr && attrErr.message });
+        }
       }
 
       // Enqueue ALL outbox events BEFORE any tx.create / tx.set / tx.update (Firestore rule)
@@ -555,7 +671,9 @@ async function finalizeCapture(deps, { orderId, paymentId, amountPaise, expected
         try {
           const outbox = require("./automation-outbox");
           await outbox.enqueueOutboxBatchTx(tx, db, eventsToEnqueue);
-        } catch (err) {}
+        } catch (err) {
+          (deps.logger || console).warn("move_payment_outbox_failed", { orderId, error: err && err.message });
+        }
       }
 
       if (typeof tx.create === "function") tx.create(bookingRef, booking); else tx.set(bookingRef, booking);
@@ -616,6 +734,9 @@ async function handleVerifyPayment(req, deps) {
     if (Number(payment.amount) !== Number(pending.payNow) * 100) throw new PaymentError(400, "amount_mismatch", MSG.verifyMismatch, "amount mismatch");
     if (payment.status === "authorized") throw new PaymentError(202, "payment_not_captured", MSG.verifyPending, "payment authorized, not captured");
     if (payment.status !== "captured") throw new PaymentError(400, "payment_not_successful", MSG.notSuccessful, "payment status " + String(payment.status).slice(0, 20));
+    if (Number(payment.amount_refunded) > 0 || payment.refund_status === "full" || payment.refund_status === "partial") {
+      throw new PaymentError(409, "payment_refunded", "This payment has already been refunded. Please contact support.", "refunded payment presented at verify");
+    }
 
     // R2-01: one transaction decides the outcome; booking id = order id.
     // Shared with the R3 webhook/reconciliation path (finalizeCapture).

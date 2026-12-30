@@ -27,7 +27,12 @@ exports.dailyFirestoreBackup = functions
   .region("asia-south1")
   .pubsub.schedule("30 2 * * *").timeZone("Asia/Kolkata")
   .onRun(async () => {
-    const projectId = process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT || "packzen-e7539";
+    const projectId = process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT || "";
+    if (!projectId) {
+      functions.logger.error("firestore_backup_failed", { message: "missing_project_id" });
+      await opsAlerts.recordFailure(admin.firestore(), "dailyFirestoreBackup", "missing_project_id").catch(() => {});
+      return null;
+    }
     const bucket = (process.env.BACKUP_BUCKET || `${projectId}-backups`).replace(/^gs:\/\//, "");
     const client = new admin.firestore.v1.FirestoreAdminClient();
     try {

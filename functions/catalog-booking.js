@@ -30,14 +30,13 @@ const { handleCreateServiceOrder } = require("./catalog-payment");
 const rateLimit = require("./rate-limit");
 const opsAlerts = require("./ops-alerts");
 const { createGuardedRazorpay, PaymentEnvironmentError } = require("./payment-environment-guard");
-const { createCorsMiddleware } = require("./cors-policy");
+const { createCorsMiddleware, PRODUCTION_PAYMENT_ORIGINS } = require("./cors-policy");
 
 const RAZORPAY_KEY_ID = defineSecret("RAZORPAY_KEY_ID");
 const RAZORPAY_KEY_SECRET = defineSecret("RAZORPAY_KEY_SECRET");
 
 const REGION = "asia-south1";
-const ALLOWED_ORIGINS = ["https://packzenblr.in", "https://www.packzenblr.in", "http://localhost:5000"];
-const cors = createCorsMiddleware(require("cors"), ALLOWED_ORIGINS);
+const cors = createCorsMiddleware(require("cors"), PRODUCTION_PAYMENT_ORIGINS);
 
 const COLL = { services: "services", packages: "packages", addons: "addons", categories: "serviceCategories" };
 const RETIRED_CATEGORIES = ["handyman", "painting"];
@@ -219,7 +218,9 @@ exports.createServiceBooking = functions
               commissionRuleSnapshot: cCalc, commissionAmount: cCalc.commissionAmount, commissionStatus: "pending"
             });
           }
-        } catch (_) {}
+        } catch (attrErr) {
+          functions.logger.warn("catalog_booking_partner_attr_failed", { error: attrErr && attrErr.message });
+        }
       }
       try {
         const outbox = require("./automation-outbox");
@@ -236,7 +237,9 @@ exports.createServiceBooking = functions
             date: booking.date
           }, nowMs, { source: "catalog-booking.createServiceBooking" })
         ]);
-      } catch (err) {}
+      } catch (err) {
+        functions.logger.warn("catalog_booking_outbox_failed", { error: err && err.message });
+      }
 
       tx.set(idemRef, {
         requestId: data.requestId,
@@ -346,7 +349,7 @@ exports.advisorCreateServiceBooking = functions
 // code as moving payments (catalog-payment.js → move-payment.js).
 function paymentDeps(razorpay) {
   return {
-    verifyIdToken: (t) => admin.auth().verifyIdToken(t),
+    verifyIdToken: (t, checkRevoked) => admin.auth().verifyIdToken(t, checkRevoked),
     db: admin.firestore(),
     serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
     now: () => Date.now(),

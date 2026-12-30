@@ -43,9 +43,10 @@ function mapRzpStatus(s) { return s === "processed" ? "processed" : s === "faile
 /** Derived booking refund fields from the full set of refund records. */
 function onlinePaidPaiseFor(booking) {
   const paidPaise = Math.round((Number(booking && booking.paid) || 0) * 100);
-  // Offline cash held by crew cannot be refunded back to Razorpay.
+  // Offline cash held by crew and direct offline UPI cannot be refunded back to Razorpay.
   const cashPaise = Math.round((Number(booking && booking.cashCollected) || 0) * 100);
-  return Math.max(0, paidPaise - cashPaise);
+  const offlineUpiPaise = Math.round((Number(booking && booking.offlineUpiCollected) || 0) * 100);
+  return Math.max(0, paidPaise - cashPaise - offlineUpiPaise);
 }
 
 function bookingOwnsPaymentId(b, paymentId) {
@@ -166,6 +167,8 @@ async function handleRefund(data, context, deps) {
       const bSnap = await tx.get(bookingRef);
       const cur = rSnap.data();
       if (TERMINAL.has(cur.status)) return; // a webhook already settled it
+      // Respect RANK monotonicity: do not regress 'created'/'pending' (set by webhook) back to 'unknown'/'requested'.
+      if ((RANK[finalStatus] ?? 0) < (RANK[cur.status] ?? 0)) return;
       const upd = Object.assign({}, cur, { status: finalStatus, updatedAt: deps.serverTimestamp() });
       if (rz) upd.razorpayRefundId = rz.id;
       if (failure) upd.failureReason = failure === "failed" ? "razorpay_rejected" : "outcome_unknown";
@@ -206,6 +209,9 @@ async function applyRefundEvent(deps, rf, event) {
     let q = await db.collection(BOOKINGS).where("paymentId", "==", rf.payment_id).limit(2).get();
     if (!q.docs.length) {
       q = await db.collection(BOOKINGS).where("balancePaymentId", "==", rf.payment_id).limit(2).get();
+    }
+    if (!q.docs.length) {
+      q = await db.collection(BOOKINGS).where("onlinePaymentIds", "array-contains", rf.payment_id).limit(2).get();
     }
     if (q.docs.length !== 1) return q.docs.length ? "conflict" : "unmatched";
     bookingIdHint = q.docs[0].id;

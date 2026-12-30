@@ -199,7 +199,8 @@ const result = await sendBrevoEmail({
     });
 
     await doc.ref.update({
-      status: result.success ? "sent" : "failed",
+      status: result.simulated ? "simulated_sent" : (result.success ? "sent" : "failed"),
+      ...(result.simulated ? { simulated: true } : {}),
       retries: retries + 1,
       response: result.response ? JSON.stringify(result.response).slice(0, 1000) : null,
       error: result.error || null,
@@ -337,8 +338,10 @@ async function sendCustomerEmailWithOutbox(templateKey, toEmail, data, bookingId
     }
 
     if (sendResult.success) {
+      const isSimulated = !!sendResult.simulated;
       tx.update(outboxRef, {
-        status: "sent",
+        status: isSimulated ? "simulated_sent" : "sent",
+        ...(isSimulated ? { simulated: true } : {}),
         response: sendResult.response || null,
         sentAt: admin.firestore.FieldValue.serverTimestamp()
       });

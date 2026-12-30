@@ -54,7 +54,7 @@ async function createSentQuote(data, context, deps) {
   if (!q || !q.valid || !(q.finalTotal > 0)) throw new SalesError("failed-precondition", "Couldn't price this move — check the addresses.");
   const token = newToken(), nowMs = deps.now();
   const b = q.breakdown || {};
-  const advancePercent = Number(q.paymentOptions && q.paymentOptions.advancePercent) || 15;
+  const advancePercent = Number(q.paymentOptions && q.paymentOptions.advancePercent) || 10;
   const advance = (q.paymentOptions && Number.isFinite(Number(q.paymentOptions.advanceAmount)))
     ? Number(q.paymentOptions.advanceAmount)
     : Math.round(q.finalTotal * (advancePercent / 100));
@@ -123,7 +123,7 @@ async function getSentQuote(data, deps) {
   if (q.leadId && firstOpen) await deps.db.collection("leads").doc(q.leadId).update({ quoteOpenedAtMs: nowMs }).catch(() => {});
   return {
     firstName: String(q.customerName || "").split(" ")[0], customerName: q.customerName, phone: q.phone, date: q.date, timeSlot: q.timeSlot || "",
-    sizeLabel: q.sizeLabel, pickup: q.pickup, drop: q.drop, total: q.total, advance: q.advance, advancePercent: Number(q.advancePercent) || 15, discount: q.discount, discountKind: q.discountKind,
+    sizeLabel: q.sizeLabel, pickup: q.pickup, drop: q.drop, total: q.total, advance: q.advance, advancePercent: Number(q.advancePercent) || 10, discount: q.discount, discountKind: q.discountKind,
     extras: q.extras, quoteInput: q.quoteInput, expired, status: q.status,
   };
 }

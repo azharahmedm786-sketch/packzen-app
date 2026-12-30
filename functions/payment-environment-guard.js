@@ -100,6 +100,19 @@ function assertRazorpayEnvironment(keyId, options = {}) {
     );
   }
 
+  if (envInfo.isProduction && !isLiveKey) {
+    logger.error("payment_environment_blocked", {
+      reason: "TEST_RAZORPAY_KEY_REJECTED_IN_PRODUCTION",
+      environment: envInfo.environmentLabel,
+      emulator: envInfo.inEmulator,
+    });
+    throw new PaymentEnvironmentError(
+      "TEST_KEY_IN_PRODUCTION",
+      "Payment gateway is unavailable in this environment.",
+      { environment: envInfo.environmentLabel, emulator: envInfo.inEmulator }
+    );
+  }
+
   return {
     ok: true,
     isProduction: envInfo.isProduction,

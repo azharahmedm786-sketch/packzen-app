@@ -181,7 +181,7 @@
       weekdaySaver: { percent: 3, days: [2, 3, 4], fromDate: 5, toDate: 25 },   // Tue–Thu, dates 5–25
       miniMove: { price: 1499, maxItems: 5, maxKm: 10, maxFloorsNoLift: 2 },     // Tata Ace + driver + 1 helper
     },
-payment: { advancePercent: 15, fullPaymentDiscount: 200 }
+payment: { advancePercent: 10, fullPaymentDiscount: 200 }
   });
 
   /* ── HELPERS ── */

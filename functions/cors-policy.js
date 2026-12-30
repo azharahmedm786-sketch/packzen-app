@@ -19,10 +19,14 @@ const STAGING_ORIGINS = Object.freeze([
   "https://staging.packzenblr.in",
 ]);
 
+const DEV_LOCAL_ORIGINS = Object.freeze([
+  "http://localhost:5000",
+  "http://127.0.0.1:5000",
+]);
+
 const PRODUCTION_PAYMENT_ORIGINS = Object.freeze([
   "https://packzenblr.in",
   "https://www.packzenblr.in",
-  "http://localhost:5000",
 ]);
 
 const PRODUCTION_CONFIG_ORIGINS = Object.freeze([
@@ -30,8 +34,6 @@ const PRODUCTION_CONFIG_ORIGINS = Object.freeze([
   "https://www.packzenblr.in",
   "https://packzen-e7539.web.app",
   "https://packzen-e7539.firebaseapp.com",
-  "http://localhost:5000",
-  "http://127.0.0.1:5000",
 ]);
 
 function getAllowedOrigins(productionOrigins = PRODUCTION_PAYMENT_ORIGINS, options = {}) {
@@ -39,7 +41,7 @@ function getAllowedOrigins(productionOrigins = PRODUCTION_PAYMENT_ORIGINS, optio
   if (stagingGuard.isProductionEnvironment(options)) {
     return [...new Set(base)];
   }
-  return [...new Set([...base, ...STAGING_ORIGINS])];
+  return [...new Set([...base, ...STAGING_ORIGINS, ...DEV_LOCAL_ORIGINS])];
 }
 
 function isCorsOriginAllowed(origin, productionOrigins = PRODUCTION_PAYMENT_ORIGINS, options = {}) {

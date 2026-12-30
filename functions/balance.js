@@ -53,12 +53,16 @@ async function handleRecordCollection(data, context, deps) {
         division: bd.division || "logistics",
         source: "balance.handleRecordCollection"
       }, deps.now());
-    } catch (err) {}
+    } catch (err) {
+      (deps.logger || console).warn("balance_outbox_emit_failed", { bookingId, requestId, error: err && err.message });
+    }
 
     tx.set(cRef, { amount, method, by: uid, byRole: isAdmin ? "admin" : "driver", at: deps.now(), balanceBefore: due, balanceAfter: balanceDue });
-    // cashCollected: money the crew physically holds (deducted from their payout)
+    // cashCollected: physical cash held by crew (deducted from payout).
+    // offlineUpiCollected: direct offline UPI (tracked separately so it never inflates refundable Razorpay paise).
     tx.update(bRef, { paid, balanceDue, paymentStatus: balanceDue === 0 ? "paid" : "partially_paid", lastCollectionAt: deps.now(),
-      cashCollected: (Number(bd.cashCollected) || 0) + (method === "cash" ? amount : 0) });
+      cashCollected: (Number(bd.cashCollected) || 0) + (method === "cash" ? amount : 0),
+      offlineUpiCollected: (Number(bd.offlineUpiCollected) || 0) + (method === "upi" ? amount : 0) });
 
     return { ok: true, balanceDue };
   });

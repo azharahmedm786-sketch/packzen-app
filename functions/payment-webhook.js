@@ -279,4 +279,38 @@ async function reconcilePendingPayments(deps, opts) {
   return summary;
 }
 
-module.exports = { handleWebhook, reconcilePendingPayments, _internal: { webhookSignatureValid, applyCapturedPayment, applyPendingStatus, pickPayment, pickRefund, EVENTS_COLLECTION } };
+/**
+ * Reconcile balanceOrders stuck in "created" older than minAgeMs (C-04).
+ * Reuses balance-payment.applyBalancePayment for idempotent atomic settlement.
+ */
+async function reconcileBalanceOrders(deps, opts) {
+  const logger = deps.logger || console;
+  const balancePay = require("./balance-payment");
+  const o = Object.assign({ minAgeMs: 15 * 60 * 1000, limit: 100 }, opts || {});
+  const now = deps.now();
+  const snap = await deps.db.collection(balancePay.COLL).where("status", "==", "created").limit(o.limit).get();
+  const summary = { scanned: 0, settled: 0, already: 0, needsReview: 0, skippedYoung: 0, errors: 0 };
+  for (const doc of snap.docs) {
+    const od = doc.data() || {};
+    const created = toMs(od.createdAt);
+    if (created !== null && now - created < o.minAgeMs) { summary.skippedYoung++; continue; }
+    summary.scanned++;
+    try {
+      const payments = (await deps.fetchOrderPayments(doc.id) || []).map(pickPayment).filter((x) => x && x.order_id === doc.id);
+      const captured = payments.find((x) => x.status === "captured");
+      if (!captured) continue;
+      const r = await balancePay.applyBalancePayment(deps, doc.id, captured);
+      if (r.result === "processed") summary.settled++;
+      else if (r.result === "already") summary.already++;
+      else summary.needsReview++;
+    } catch (e) {
+      summary.errors++;
+      logger.warn("rzp_reconcile_balance_error", { orderId: doc.id, message: String(e && e.message).slice(0, 120) });
+      if (deps.recordFailure) await deps.recordFailure("reconcileRazorpayPayments", "balance_order_error");
+    }
+  }
+  logger.info("rzp_reconcile_balance_summary", summary);
+  return summary;
+}
+
+module.exports = { handleWebhook, reconcilePendingPayments, reconcileBalanceOrders, _internal: { webhookSignatureValid, applyCapturedPayment, applyPendingStatus, pickPayment, pickRefund, EVENTS_COLLECTION } };

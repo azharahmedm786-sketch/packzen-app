@@ -171,7 +171,9 @@ async function handleVerifyOtp(data, context, deps) {
     try {
       const producers = require("./automation-producers");
       await producers.emitBookingCompletedTx(tx, db, bookingId, b, { method: "otp" }, now);
-    } catch (err) {}
+    } catch (err) {
+      (deps.logger || console).warn("completion_otp_outbox_emit_failed", { bookingId, error: err && err.message });
+    }
 
     tx.update(sRef, { verifiedAt: now, attempts: 0, lockedUntil: 0 });
     tx.update(bRef, { status: "delivered", deliveredAt: deps.serverTimestamp(), completionVerifiedAt: deps.serverTimestamp(),
@@ -216,7 +218,9 @@ async function handleAdminOverride(data, context, deps) {
     try {
       const producers = require("./automation-producers");
       await producers.emitBookingCompletedTx(tx, deps.db, bookingId, b, { method: "admin_override", reason, by: uid }, deps.now());
-    } catch (err) {}
+    } catch (err) {
+      (deps.logger || console).warn("completion_override_outbox_emit_failed", { bookingId, error: err && err.message });
+    }
 
     tx.update(bRef, { status: "delivered", deliveredAt: deps.serverTimestamp(), completionMethod: "admin_override",
                       completionOverride: { by: uid, reason, at: deps.now(), fromStatus: b.status } });

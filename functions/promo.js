@@ -58,7 +58,11 @@ async function resolvePromo(code, baseTotal, deps) {
     if (p.ownerUid && p.ownerUid !== deps.uid) throw new PromoError("This code belongs to another PackZen account.");
     if (p.firstBookingOnly === true) {
       if (!deps.uid) throw new PromoError("Please sign in to use this code.");
-      const prev = await deps.db.collection("bookings").where("customerUid", "==", deps.uid).limit(10).get();
+      const prev = await deps.db.collection("bookings")
+        .where("customerUid", "==", deps.uid)
+        .where("status", "!=", "cancelled")
+        .limit(1)
+        .get();
       if (prev.docs.some((d) => (d.data() || {}).status !== "cancelled")) throw new PromoError("This code is for your first PackZen booking only.");
     }
     const minOrder = Number(p.minOrder);
@@ -79,19 +83,22 @@ async function resolvePromo(code, baseTotal, deps) {
   if (ref.empty) throw new PromoError("That promo code isn't valid.");
   if (ref.docs[0].id === deps.uid) throw new PromoError("You can't use your own referral code.");
   // A friend's referral code is for your first PackZen booking.
-  const prev = await deps.db.collection("bookings").where("customerUid", "==", deps.uid).limit(10).get();
+  const prev = await deps.db.collection("bookings")
+    .where("customerUid", "==", deps.uid)
+    .where("status", "!=", "cancelled")
+    .limit(1)
+    .get();
   if (prev.docs.some((d) => (d.data() || {}).status !== "cancelled")) throw new PromoError("Referral codes are for your first PackZen booking only.");
   let refAmt = Number.isFinite(Number(deps && deps.referralAmount)) && Number(deps.referralAmount) >= 0
     ? Math.round(Number(deps.referralAmount))
     : null;
   if (refAmt === null && deps && deps.db && typeof deps.db.collection === "function") {
     try {
-      const cfgSnap = await deps.db.collection("system_config").doc("pricing").get();
-      if (cfgSnap && cfgSnap.exists) {
-        const d = (cfgSnap.data() || {}).discounts || {};
-        if (Number.isFinite(Number(d.referralAmount)) && Number(d.referralAmount) >= 0) {
-          refAmt = Math.round(Number(d.referralAmount));
-        }
+      const { loadPricingConfig } = require("./pricing-config");
+      const cfg = await loadPricingConfig(deps.db);
+      const d = (cfg && cfg.discounts) || {};
+      if (Number.isFinite(Number(d.referralAmount)) && Number(d.referralAmount) >= 0) {
+        refAmt = Math.round(Number(d.referralAmount));
       }
     } catch (_) {}
   }
