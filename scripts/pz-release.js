@@ -24,34 +24,70 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const crypto = require("crypto");
-const { execSync, spawnSync } = require("child_process");
+const { execSync, execFileSync, spawnSync } = require("child_process");
 const { PINNED_PRODUCTION_RELEASE_PUBLIC_KEY } = require("./guard-staging-deploy");
 
 const PRODUCTION_PROJECT_ID = "packzen-e7539";
 const REQUIRED_CONFIRMATION_FLAG = `--confirm-production-release=${PRODUCTION_PROJECT_ID}`;
 const DEFAULT_RELEASE_KEY_PATH = path.join(os.homedir(), ".packzen", "packzen_release_key.pem");
 
-// Protected untracked rollback assets that MUST exist and remain untouched
+// Protected rollback assets that MUST exist and remain valid before production release
 const PROTECTED_ROLLBACK_ASSETS = Object.freeze([
-  "firebase.rollback.json",
-  "firestore.rules.prod_backup",
-  "functions_prod_backup"
+  "firebase.rollback.live.json",
+  "firestore.rules.live-2026-12-19.prod_backup",
+  "storage.rules.live-2026-12-19.prod_backup",
+  "firestore.indexes.json.prod_backup"
 ]);
 
-// Allowed untracked documentation patterns and safe files
+// Allowed untracked documentation patterns and verified rollback assets
 const ALLOWED_UNTRACKED_PATTERNS = Object.freeze([
   /^PACKZEN_.*\.md$/,
-  /^firebase\.rollback\.json$/,
-  /^firestore\.rules\.prod_backup$/,
-  /^functions_prod_backup$/,
+  /^firebase\.rollback\.live\.json$/,
+  /^firestore\.rules\.live-2026-12-19\.prod_backup$/,
+  /^storage\.rules\.live-2026-12-19\.prod_backup$/,
+  /^firestore\.indexes\.json\.prod_backup$/,
   /^functions[/\\]\.gcloudignore$/
 ]);
+
+const ROLLBACK_MANIFEST_FILE = "firebase.rollback.live.json";
+const EXPECTED_ROLLBACK_MANIFEST_TYPE = "ROLLBACK_REFERENCE_MANIFEST_NOT_EXECUTABLE";
+const FORBIDDEN_MANIFEST_CLI_KEYS = Object.freeze([
+  "hosting",
+  "functions",
+  "firestore",
+  "storage",
+  "emulators",
+  "database"
+]);
+const REQUIRED_MANIFEST_COMPONENTS = Object.freeze([
+  "hosting",
+  "firestoreRules",
+  "storageRules",
+  "firestoreIndexes",
+  "cloudFunctions"
+]);
+const HASHED_BACKUP_COMPONENTS = Object.freeze([
+  "firestoreRules",
+  "storageRules",
+  "firestoreIndexes"
+]);
+const EXPECTED_BACKUP_FILES = Object.freeze({
+  firestoreRules: "firestore.rules.live-2026-12-19.prod_backup",
+  storageRules: "storage.rules.live-2026-12-19.prod_backup",
+  firestoreIndexes: "firestore.indexes.json.prod_backup"
+});
+const SAFE_GIT_TAG_REGEX = /^[A-Za-z0-9._-]+$/;
 
 // Dangerous ignored file patterns that must never exist in the working tree
 const DANGEROUS_IGNORED_PATTERNS = Object.freeze([
   /(^|[/\\])\.env(\..+)?$/i,
   /(^|[/\\])serviceAccountKey.*\.json$/i,
-  /(^|[/\\])[^/\\]+\.(pem|key)$/i
+  /(^|[/\\])service-account.*\.json$/i,
+  /(^|[/\\]).*firebase-adminsdk.*\.json$/i,
+  /(^|[/\\])auth[-_]export.*\.json$/i,
+  /(^|[/\\])users[-_]export.*\.json$/i,
+  /(^|[/\\])\.runtimeconfig\.json$/i,
+  /(^|[/\\])[^/\\]+\.(pem|key|p12|pfx|jks|keystore)$/i
 ]);
 
 const ALLOWED_DEPLOY_TARGETS = Object.freeze([
@@ -88,6 +124,298 @@ function validateConfirmation(rawArgs = []) {
 }
 
 /**
+ * Returns true strictly when targetPath resolves inside rootDir (never equal to rootDir or escaping via '..').
+ */
+function isPathInsideRoot(rootDir, targetPath) {
+  const norm = p => process.platform === "win32" ? p.toLowerCase() : p;
+  const rel = path.relative(norm(rootDir), norm(targetPath));
+  return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+/**
+ * Resolves a local annotated/lightweight Git tag strictly under refs/tags/ to its peeled commit SHA.
+ */
+function defaultResolveGitTag(repoRoot, tagName) {
+  try {
+    return execFileSync(
+      "git",
+      ["rev-parse", "--verify", "--quiet", `refs/tags/${tagName}^{commit}`],
+      { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+    ).trim();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Validates that firebase.rollback.live.json is valid non-executable JSON,
+ * targets packzen-e7539, declares exact approved backup filenames with matching
+ * byte sizes and SHA-256 hashes, rejects symlink escapes, and verifies the
+ * Cloud Functions Git tag resolves to the declared commit SHA.
+ */
+function validateRollbackManifest(repoRoot, options = {}) {
+  let realRoot;
+  try {
+    realRoot = fs.realpathSync(repoRoot);
+  } catch (err) {
+    return {
+      valid: false,
+      error: `INVALID_ROLLBACK_MANIFEST: Failed to resolve repository root: ${err.message}`
+    };
+  }
+
+  const resolvedRoot = path.resolve(repoRoot);
+  const manifestPath = path.join(resolvedRoot, ROLLBACK_MANIFEST_FILE);
+  let manifestLstat;
+  try {
+    manifestLstat = fs.lstatSync(manifestPath);
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      return {
+        valid: false,
+        error: `MISSING_ROLLBACK_ASSET: Required rollback asset '${ROLLBACK_MANIFEST_FILE}' is missing. Production releases require active rollback assets.`
+      };
+    }
+    return {
+      valid: false,
+      error: `INVALID_ROLLBACK_MANIFEST: Failed to stat '${ROLLBACK_MANIFEST_FILE}': ${err.message}`
+    };
+  }
+
+  if (manifestLstat.isSymbolicLink() || !manifestLstat.isFile()) {
+    return {
+      valid: false,
+      error: `INVALID_ROLLBACK_MANIFEST: '${ROLLBACK_MANIFEST_FILE}' must be a regular non-symlink file.`
+    };
+  }
+
+  let realManifestPath;
+  try {
+    realManifestPath = fs.realpathSync(manifestPath);
+  } catch (err) {
+    return {
+      valid: false,
+      error: `INVALID_ROLLBACK_MANIFEST: Failed to resolve '${ROLLBACK_MANIFEST_FILE}': ${err.message}`
+    };
+  }
+
+  if (!isPathInsideRoot(realRoot, realManifestPath)) {
+    return {
+      valid: false,
+      error: `INVALID_ROLLBACK_MANIFEST: '${ROLLBACK_MANIFEST_FILE}' escapes repository root.`
+    };
+  }
+
+  let raw;
+  try {
+    raw = fs.readFileSync(realManifestPath, "utf8");
+  } catch (err) {
+    return {
+      valid: false,
+      error: `INVALID_ROLLBACK_MANIFEST: Failed to read '${ROLLBACK_MANIFEST_FILE}': ${err.message}`
+    };
+  }
+
+  let manifest;
+  try {
+    manifest = JSON.parse(raw);
+  } catch (err) {
+    return {
+      valid: false,
+      error: `INVALID_ROLLBACK_MANIFEST: '${ROLLBACK_MANIFEST_FILE}' is not valid JSON: ${err.message}`
+    };
+  }
+
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+    return {
+      valid: false,
+      error: `INVALID_ROLLBACK_MANIFEST: '${ROLLBACK_MANIFEST_FILE}' must contain a JSON object.`
+    };
+  }
+
+  if (manifest.manifestType !== EXPECTED_ROLLBACK_MANIFEST_TYPE) {
+    return {
+      valid: false,
+      error: `INVALID_ROLLBACK_MANIFEST: Unexpected manifestType '${manifest.manifestType}'.`
+    };
+  }
+
+  for (const key of FORBIDDEN_MANIFEST_CLI_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(manifest, key)) {
+      return {
+        valid: false,
+        error: `INVALID_ROLLBACK_MANIFEST: Reference manifest must not contain executable Firebase CLI key '${key}'.`
+      };
+    }
+  }
+
+  if (manifest.productionProject !== PRODUCTION_PROJECT_ID) {
+    return {
+      valid: false,
+      error: `INVALID_ROLLBACK_MANIFEST: productionProject '${manifest.productionProject}' does not match '${PRODUCTION_PROJECT_ID}'.`
+    };
+  }
+
+  const components = manifest.components;
+  if (!components || typeof components !== "object" || Array.isArray(components)) {
+    return {
+      valid: false,
+      error: `INVALID_ROLLBACK_MANIFEST: Missing or invalid 'components' object.`
+    };
+  }
+
+  for (const name of REQUIRED_MANIFEST_COMPONENTS) {
+    if (!components[name] || typeof components[name] !== "object" || Array.isArray(components[name])) {
+      return {
+        valid: false,
+        error: `INVALID_ROLLBACK_MANIFEST: Missing required component '${name}'.`
+      };
+    }
+  }
+
+  if (
+    components.hosting.siteId !== PRODUCTION_PROJECT_ID ||
+    typeof components.hosting.versionId !== "string" || !components.hosting.versionId.trim() ||
+    typeof components.hosting.releaseId !== "string" || !components.hosting.releaseId.trim()
+  ) {
+    return {
+      valid: false,
+      error: `INVALID_ROLLBACK_MANIFEST: Component 'hosting' must define siteId '${PRODUCTION_PROJECT_ID}', versionId, and releaseId.`
+    };
+  }
+
+  const fnTag = components.cloudFunctions.gitTag;
+  const fnSha = components.cloudFunctions.commitSha;
+  if (
+    typeof fnTag !== "string" || !fnTag.trim() ||
+    !SAFE_GIT_TAG_REGEX.test(fnTag) || fnTag.startsWith("-") || fnTag.includes("..") ||
+    typeof fnSha !== "string" || !/^[0-9a-f]{40}$/i.test(fnSha)
+  ) {
+    return {
+      valid: false,
+      error: `INVALID_ROLLBACK_MANIFEST: Component 'cloudFunctions' must define a safe gitTag and a 40-hex commitSha.`
+    };
+  }
+
+  const resolveGitTag = typeof options.resolveGitTag === "function"
+    ? options.resolveGitTag
+    : (tag) => defaultResolveGitTag(realRoot, tag);
+
+  let resolvedTagSha;
+  try {
+    resolvedTagSha = resolveGitTag(fnTag);
+  } catch {
+    resolvedTagSha = null;
+  }
+
+  if (typeof resolvedTagSha !== "string" || !/^[0-9a-f]{40}$/i.test(resolvedTagSha.trim())) {
+    return {
+      valid: false,
+      error: `INVALID_ROLLBACK_MANIFEST: Cloud Functions gitTag '${fnTag}' is missing or could not be resolved.`
+    };
+  }
+
+  if (resolvedTagSha.trim().toLowerCase() !== fnSha.toLowerCase()) {
+    return {
+      valid: false,
+      error: `INVALID_ROLLBACK_MANIFEST: Cloud Functions gitTag '${fnTag}' resolves to '${resolvedTagSha.trim()}', expected '${fnSha}'.`
+    };
+  }
+
+  for (const name of HASHED_BACKUP_COMPONENTS) {
+    const entry = components[name];
+    const expectedFile = EXPECTED_BACKUP_FILES[name];
+    if (typeof entry.backupFile !== "string" || !entry.backupFile.trim() || path.isAbsolute(entry.backupFile)) {
+      return {
+        valid: false,
+        error: `INVALID_ROLLBACK_MANIFEST: Component '${name}' must specify a relative 'backupFile' path.`
+      };
+    }
+
+    if (entry.backupFile !== expectedFile) {
+      return {
+        valid: false,
+        error: `INVALID_ROLLBACK_MANIFEST: Component '${name}' backupFile '${entry.backupFile}' must match exact expected filename '${expectedFile}'.`
+      };
+    }
+
+    const resolvedBackup = path.resolve(resolvedRoot, entry.backupFile);
+    if (!isPathInsideRoot(resolvedRoot, resolvedBackup)) {
+      return {
+        valid: false,
+        error: `INVALID_ROLLBACK_MANIFEST: Component '${name}' backupFile escapes repository root.`
+      };
+    }
+
+    let backupLstat;
+    try {
+      backupLstat = fs.lstatSync(resolvedBackup);
+    } catch {
+      return {
+        valid: false,
+        error: `MISSING_ROLLBACK_ASSET: Backup file '${entry.backupFile}' referenced by '${name}' is missing.`
+      };
+    }
+
+    if (backupLstat.isSymbolicLink() || !backupLstat.isFile()) {
+      return {
+        valid: false,
+        error: `INVALID_ROLLBACK_MANIFEST: Backup file '${entry.backupFile}' (${name}) must be a regular non-symlink file.`
+      };
+    }
+
+    let realBackup;
+    try {
+      realBackup = fs.realpathSync(resolvedBackup);
+    } catch (err) {
+      return {
+        valid: false,
+        error: `INVALID_ROLLBACK_MANIFEST: Failed to resolve backup file '${entry.backupFile}' (${name}): ${err.message}`
+      };
+    }
+
+    if (!isPathInsideRoot(realRoot, realBackup)) {
+      return {
+        valid: false,
+        error: `INVALID_ROLLBACK_MANIFEST: Backup file '${entry.backupFile}' (${name}) escapes repository root via symlink.`
+      };
+    }
+
+    if (!Number.isInteger(entry.bytes) || entry.bytes < 0) {
+      return {
+        valid: false,
+        error: `INVALID_ROLLBACK_MANIFEST: Component '${name}' must define a non-negative integer 'bytes' field.`
+      };
+    }
+
+    if (typeof entry.sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(entry.sha256)) {
+      return {
+        valid: false,
+        error: `INVALID_ROLLBACK_MANIFEST: Component '${name}' must define a valid 64-hex sha256 digest.`
+      };
+    }
+
+    const buf = fs.readFileSync(realBackup);
+    if (buf.length !== entry.bytes) {
+      return {
+        valid: false,
+        error: `INVALID_ROLLBACK_MANIFEST: Byte size mismatch for '${entry.backupFile}' (${name}): expected ${entry.bytes}, got ${buf.length}.`
+      };
+    }
+
+    const actualSha = crypto.createHash("sha256").update(buf).digest("hex");
+    if (actualSha !== entry.sha256.toLowerCase()) {
+      return {
+        valid: false,
+        error: `INVALID_ROLLBACK_MANIFEST: SHA-256 mismatch for '${entry.backupFile}' (${name}).`
+      };
+    }
+  }
+
+  return { valid: true };
+}
+
+/**
  * Verifies that the Git working tree has no uncommitted tracked modifications,
  * no dangerous sensitive ignored files, and that rollback assets are present and intact.
  */
@@ -114,7 +442,7 @@ function verifyGitWorkingTree(options = {}) {
     const file = line.slice(2).trim();
 
     if (status === "??") {
-      const isAllowed = ALLOWED_UNTRACKED_PATTERNS.some(pat => pat.test(file) || file.startsWith("functions_prod_backup"));
+      const isAllowed = ALLOWED_UNTRACKED_PATTERNS.some(pat => pat.test(file));
       if (!isAllowed) {
         unexpectedUntracked.push(file);
       }
@@ -150,15 +478,35 @@ function verifyGitWorkingTree(options = {}) {
     };
   }
 
-  // Verify that protected rollback assets exist
+  // Verify that protected rollback assets exist as regular non-symlink files
   for (const asset of PROTECTED_ROLLBACK_ASSETS) {
     const assetPath = path.join(repoRoot, asset);
-    if (!fs.existsSync(assetPath)) {
+    let stat;
+    try {
+      stat = fs.lstatSync(assetPath);
+    } catch {
       return {
         clean: false,
         error: `MISSING_ROLLBACK_ASSET: Required rollback asset '${asset}' is missing. Production releases require active rollback assets.`
       };
     }
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      return {
+        clean: false,
+        error: `INVALID_ROLLBACK_MANIFEST: Required rollback asset '${asset}' must be a regular non-symlink file.`
+      };
+    }
+  }
+
+  // Validate rollback manifest structure, project target, referenced backup hashes, symlinks, and Git tag
+  const manifestValidation = validateRollbackManifest(repoRoot, {
+    resolveGitTag: options.resolveGitTag
+  });
+  if (!manifestValidation.valid) {
+    return {
+      clean: false,
+      error: manifestValidation.error
+    };
   }
 
   return { clean: true };
@@ -339,6 +687,24 @@ function verifyProductionConfiguration(options = {}) {
     }
     if (!envRaw.includes("rzp_live_")) {
       return { valid: false, error: "CONFIG_ERROR: public/env-config.js does not configure live Razorpay key for production." };
+    }
+    if (!envRaw.includes(`authDomain: "packzen-e7539.firebaseapp.com"`)) {
+      return { valid: false, error: "CONFIG_ERROR: public/env-config.js does not map production authDomain to packzen-e7539.firebaseapp.com." };
+    }
+    if (!envRaw.includes(`storageBucket: "packzen-e7539.firebasestorage.app"`)) {
+      return { valid: false, error: "CONFIG_ERROR: public/env-config.js does not map production storageBucket to packzen-e7539.firebasestorage.app." };
+    }
+    const fbJsonPath = path.join(repoRoot, "firebase.json");
+    if (fs.existsSync(fbJsonPath)) {
+      const fbJson = JSON.parse(fs.readFileSync(fbJsonPath, "utf8"));
+      const ignores = (fbJson && fbJson.hosting && Array.isArray(fbJson.hosting.ignore)) ? fbJson.hosting.ignore : [];
+      const legacyKycPath = path.join(repoRoot, "public/js/dashboards/partner.js");
+      if (fs.existsSync(legacyKycPath) && !ignores.includes("js/dashboards/partner.js")) {
+        return {
+          valid: false,
+          error: "CONFIG_ERROR: firebase.json hosting.ignore must exclude legacy 'js/dashboards/partner.js' (D-03 KYC isolation)."
+        };
+      }
     }
   } catch (err) {
     return { valid: false, error: `CONFIG_ERROR: Failed to audit public/env-config.js: ${err.message}` };
@@ -606,7 +972,7 @@ function executeRelease(rawArgs = process.argv.slice(2), options = {}) {
     console.error(`⛔ [PREFLIGHT FAILED] ${testCheck.error}\n`);
     return { status: 1, error: testCheck.error, stage: "regression-tests" };
   }
-  console.log("✅ [PREFLIGHT 4/5] Full Functions regression test suite passed (789 assertions verified).");
+  console.log("✅ [PREFLIGHT 4/5] Full Functions regression test suite passed.");
 
   // Step 5: Production Configuration Audit
   const configCheck = verifyProductionConfiguration(options);
@@ -711,6 +1077,7 @@ module.exports = {
   DANGEROUS_IGNORED_PATTERNS,
   ALLOWED_DEPLOY_TARGETS,
   validateConfirmation,
+  validateRollbackManifest,
   verifyGitWorkingTree,
   verifyGitRemoteSync,
   runRegressionTests,

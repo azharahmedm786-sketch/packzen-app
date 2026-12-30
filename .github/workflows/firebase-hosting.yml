@@ -1,31 +1,85 @@
-name: Deploy to Firebase Hosting
+name: Firebase Hosting Preview & Release Guard
 
-# In PackZen 3.0, automatic deployment on push to main is disabled to resolve P0 Blocker 1:
-# Production releases to 'packzen-e7539' require Ed25519 release authorization
-# enforced by scripts/guard-staging-deploy.js and orchestrated via scripts/pz-release.js.
-# Pushes to main and PRs are fully verified via .github/workflows/tests.yml.
-# Deliberate releases must be orchestrated via:
+# SECURITY (PackZen 3.0 P0):
+# Direct GitHub Actions deployment to production ('packzen-e7539', channel 'live')
+# is intentionally disabled so manual workflow_dispatch CANNOT bypass Ed25519
+# release authorization enforced by scripts/guard-staging-deploy.js and
+# orchestrated via scripts/pz-release.js.
+#
+# Production Hosting releases MUST be executed through the protected release path:
 #   node scripts/pz-release.js deploy --only hosting --confirm-production-release=packzen-e7539
+#
+# Legitimate non-production preview deployments target ONLY 'packzen-staging-3'
+# on an ephemeral preview channel after tests pass and staging environment approval.
 
 on:
   workflow_dispatch:
+    inputs:
+      action:
+        description: "Choose preview-staging (ephemeral staging channel) or verify-prod-gate (always fails closed with instructions)"
+        required: true
+        default: "preview-staging"
+        type: choice
+        options:
+          - preview-staging
+          - verify-prod-gate
 
 permissions:
   contents: read
-  checks: write
+
+concurrency:
+  group: firebase-hosting-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Deploy public/ to Firebase Hosting
+  block-direct-production:
+    name: Enforce Protected Production Release Path
+    if: inputs.action == 'verify-prod-gate'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Refuse direct production deployment
+        run: |
+          echo "::error::Direct production Hosting deployment via GitHub Actions is disabled."
+          echo "Production releases to packzen-e7539 MUST run via scripts/pz-release.js with Ed25519 release authorization:"
+          echo "  node scripts/pz-release.js deploy --only hosting --confirm-production-release=packzen-e7539"
+          exit 1
+
+  preview-staging:
+    name: Deploy Ephemeral Preview Channel (Staging Only)
+    if: inputs.action == 'preview-staging' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/firebase-hosting-migration')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging-preview
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Deploy to Firebase Hosting
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Install Functions dependencies
+        working-directory: functions
+        run: npm ci
+
+      - name: Verify release guards and security tests
+        working-directory: functions
+        run: npm test
+
+      - name: Verify staging guard approves preview target
+        run: node scripts/guard-staging-deploy.js --service hosting --project packzen-staging-3
+
+      - name: Deploy ephemeral preview channel to staging
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
-          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PACKZEN_E7539 }}
-          channelId: live
-          projectId: packzen-e7539
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_PACKZEN_STAGING_3 }}
+          channelId: preview-${{ github.run_number }}
+          expires: 7d
+          projectId: packzen-staging-3

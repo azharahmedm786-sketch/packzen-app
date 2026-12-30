@@ -1,8 +1,40 @@
 # Environment files - NEVER COMMIT THESE!
+# Note: public/env-config.js is intentionally tracked (public Web client config only; no server secrets).
 env-config.js
 .env
+.env.*
+!.env.example
 *.local
 serviceAccountKey.json
+serviceAccount*.json
+service-account*.json
+*firebase-adminsdk*.json
+*-credentials.json
+
+# Firebase Auth exports & runtime configs - NEVER COMMIT THESE!
+auth-export*.json
+auth_export*.json
+*-auth-export*.json
+users-export*.json
+users.json
+.runtimeconfig.json
+functions/.runtimeconfig.json
+functions/.env
+
+# Private keys & certificates
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Sensitive local backups & rollback snapshots
+*.prod_backup
+*.bak
+*.backup
+firebase.rollback.json
+functions_prod_backup/
 
 # Firebase
 .firebase/
@@ -25,8 +57,6 @@ twa/key.properties
 *.aab
 *.idsig
 venv/
-
-functions/.env.*
 
 # Local agent tooling
 .agents/
