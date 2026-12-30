@@ -53,7 +53,7 @@
       projectId: "packzen-e7539",
       authDomain: "packzen-e7539.firebaseapp.com",
       storageBucket: "packzen-e7539.firebasestorage.app",
-      apiKey: "AIzaSyCNZdOeUlwlI9kwkzD05R1xEy8EyuP8VJo",
+      apiKey: "AIzaSyB0MOxDmwKGsgXgHe6wssaX9A9AG3aoDYY",
       appId: "1:270978358338:web:20827d29d23b654925e1db",
       messagingSenderId: "270978358338",
       measurementId: "G-9JXKP58GP3",
